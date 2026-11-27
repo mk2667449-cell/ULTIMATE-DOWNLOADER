@@ -11,7 +11,7 @@ import yt_dlp
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Ultimate Downloader Resolver", version="1.0.1")
+app = FastAPI(title="Ultimate Downloader Resolver", version="1.0.2")
 API_KEY = os.getenv("RESOLVER_API_KEY", "").strip()
 MAX_FORMATS = 40
 PLATFORM_HOSTS = {
@@ -73,9 +73,11 @@ def _safe_format(fmt: dict[str, Any], index: int) -> dict[str, Any] | None:
         return None
 
     vcodec, acodec = fmt.get("vcodec"), fmt.get("acodec")
-    if vcodec and vcodec != "none" and acodec and acodec != "none":
+    # TikTok commonly exposes a direct video stream without an audio track.
+    # Do not discard it: Telegram can deliver it as a video, and audio is optional.
+    if vcodec and vcodec != "none":
         kind = "video"
-    elif acodec and acodec != "none" and (not vcodec or vcodec == "none"):
+    elif acodec and acodec != "none":
         kind = "audio"
     else:
         return None
