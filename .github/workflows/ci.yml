@@ -40,8 +40,19 @@ jobs:
       - name: Project checks (secrets, Workers compatibility, import cycles, required files)
         run: npm run check:project
 
+      # A synthetic D1 UUID is sufficient for a dry-run bundle. It is never deployed.
+      # Production deploys must use the existing live DB binding and its real ID.
       - name: Build (wrangler dry-run bundle)
-        run: npm run build
+        run: |
+          sed -i 's/REPLACE_WITH_YOUR_D1_DATABASE_ID/00000000-0000-4000-8000-000000000000/' wrangler.jsonc
+          npm run build
 
-  # Deployment remains intentionally separate from CI. Configure Cloudflare credentials
-  # and a protected deployment environment before adding an automated deployment job.
+      - name: Upload Worker build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Deployment remains separate; use Wrangler with existing production secrets/bindings.
