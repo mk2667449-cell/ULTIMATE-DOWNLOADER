@@ -22,9 +22,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
-      # npm ci is used when a lockfile is committed (recommended: run `npm install` once and commit package-lock.json).
+      # npm ci is used when a lockfile is committed; otherwise npm install.
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
@@ -44,6 +43,5 @@ jobs:
       - name: Build (wrangler dry-run bundle)
         run: npm run build
 
-  # Deployment is intentionally NOT automated. To deploy from CI you must add CLOUDFLARE_API_TOKEN /
-  # CLOUDFLARE_ACCOUNT_ID as repository secrets AND a protected environment with required reviewers,
-  # then add a job that depends on `verify`. See docs/DEPLOYMENT.md.
+  # Deployment remains intentionally separate from CI. Configure Cloudflare credentials
+  # and a protected deployment environment before adding an automated deployment job.
