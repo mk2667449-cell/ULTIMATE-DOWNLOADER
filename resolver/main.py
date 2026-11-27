@@ -11,15 +11,14 @@ import yt_dlp
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Ultimate Downloader Resolver", version="1.0.0")
-
-API_KEY = os.getenv("RESOLVER_API_KEY", "")
+app = FastAPI(title="Ultimate Downloader Resolver", version="1.0.1")
+API_KEY = os.getenv("RESOLVER_API_KEY", "").strip()
 MAX_FORMATS = 40
 PLATFORM_HOSTS = {
-    "tiktok": ("tiktok.com", "www.tiktok.com", "m.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"),
-    "instagram": ("instagram.com", "www.instagram.com", "m.instagram.com"),
-    "youtube": ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be", "youtube-nocookie.com"),
-    "facebook": ("facebook.com", "www.facebook.com", "m.facebook.com", "fb.watch", "www.fb.watch"),
+    "tiktok": ("tiktok.com", "tiktokv.com"),
+    "instagram": ("instagram.com",),
+    "youtube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+    "facebook": ("facebook.com", "fb.watch"),
 }
 
 class ResolveRequest(BaseModel):
@@ -33,6 +32,18 @@ def require_api_key(authorization: str | None = Header(default=None)) -> None:
     if not authorization or not hmac.compare_digest(authorization, expected):
         raise HTTPException(status_code=401, detail="unauthorized")
 
+def require_public_dns(host: str) -> None:
+    try:
+        addresses = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("host_unresolved") from exc
+    if not addresses:
+        raise ValueError("host_unresolved")
+    for entry in addresses:
+        address = ipaddress.ip_address(entry[4][0])
+        if not address.is_global:
+            raise ValueError("non_public_host")
+
 def validate_target(raw_url: str, platform: str) -> str:
     try:
         parsed = urlsplit(raw_url)
@@ -42,53 +53,50 @@ def validate_target(raw_url: str, platform: str) -> str:
         if parsed.port not in (None, 443):
             raise ValueError()
         allowed = PLATFORM_HOSTS.get(platform)
-        if not allowed or not any(host == d or host.endswith("." + d) for d in allowed):
+        if not allowed or not any(host == domain or host.endswith("." + domain) for domain in allowed):
             raise ValueError()
-        # Reject literal IPs and local/reserved names before yt-dlp sees the URL.
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            pass
-        else:
-            raise ValueError("literal IP hosts are not allowed")
-        if host in {"localhost", "localhost.localdomain"} or host.endswith((".local", ".internal", ".test")):
-            raise ValueError()
+        require_public_dns(host)
         return raw_url
     except Exception:
-        raise HTTPException(status_code=400, detail="URL does not match the selected public platform") from None
+        raise HTTPException(status_code=400, detail="URL does not match a public supported platform") from None
 
 def _safe_format(fmt: dict[str, Any], index: int) -> dict[str, Any] | None:
-    url = fmt.get("url")
-    if not isinstance(url, str) or not url.startswith("https://"):
+    media_url = fmt.get("url")
+    if not isinstance(media_url, str) or not media_url.startswith("https://"):
         return None
-    protocol = str(fmt.get("protocol") or "")
-    if protocol not in {"https", "http", "m3u8_native", "http_dash_segments"}:
+    try:
+        parsed = urlsplit(media_url)
+        if not parsed.hostname or parsed.username or parsed.password or parsed.port not in (None, 443):
+            return None
+        require_public_dns(parsed.hostname)
+    except (ValueError, OSError):
         return None
-    vcodec = fmt.get("vcodec")
-    acodec = fmt.get("acodec")
+
+    vcodec, acodec = fmt.get("vcodec"), fmt.get("acodec")
     if vcodec and vcodec != "none" and acodec and acodec != "none":
         kind = "video"
     elif acodec and acodec != "none" and (not vcodec or vcodec == "none"):
         kind = "audio"
     else:
         return None
+
     item: dict[str, Any] = {
         "id": str(fmt.get("format_id") or index)[:64],
         "kind": kind,
-        "url": url,
+        "url": media_url,
         "ext": str(fmt.get("ext") or "")[:10],
     }
     height = fmt.get("height")
-    if isinstance(height, (int, float)) and height > 0:
+    if isinstance(height, (int, float)) and 0 < height <= 8000:
         item["height"] = int(height)
         item["quality"] = f"{int(height)}p"
     size = fmt.get("filesize") or fmt.get("filesize_approx")
-    if isinstance(size, (int, float)) and size >= 0:
+    if isinstance(size, (int, float)) and 0 <= size <= 10**12:
         item["size"] = int(size)
-    if fmt.get("video_ext") and fmt.get("audio_ext"):
-        item["mime"] = "video/" + str(fmt.get("ext") or "mp4")
-    elif kind == "audio":
+    if kind == "audio":
         item["mime"] = "audio/" + str(fmt.get("ext") or "m4a")
+    else:
+        item["mime"] = "video/" + str(fmt.get("ext") or "mp4")
     return item
 
 @app.get("/health")
@@ -99,7 +107,7 @@ def health() -> dict[str, str]:
 def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[str, Any]:
     platform = body.platform.strip().lower()
     url = validate_target(body.url.strip(), platform)
-    opts = {
+    options = {
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
@@ -112,14 +120,24 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
         "format": "best[protocol^=http]/best",
     }
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=False)
-    except yt_dlp.utils.DownloadError:
-        return {"ok": False, "error": "CONTENT_UNAVAILABLE", "message": "The content could not be resolved publicly."}
+    except yt_dlp.utils.DownloadError as exc:
+        message = str(exc).lower()
+        if any(word in message for word in ("private", "login", "sign in", "authentication", "cookies")):
+            error = "login_required"
+        elif any(word in message for word in ("removed", "not available", "unavailable", "deleted", "does not exist")):
+            error = "unavailable"
+        elif "drm" in message:
+            error = "drm"
+        else:
+            error = "no_media"
+        return {"ok": False, "error": error}
     except Exception:
-        return {"ok": False, "error": "RESOLVER_FAILED", "message": "The platform could not resolve this link."}
-    if not isinstance(info, dict):
-        return {"ok": False, "error": "NO_MEDIA", "message": "No media was found."}
+        return {"ok": False, "error": "unavailable"}
+
+    if not isinstance(info, dict) or info.get("_type") == "playlist":
+        return {"ok": False, "error": "no_media"}
 
     raw_formats = info.get("formats") or ([info] if info.get("url") else [])
     formats: list[dict[str, Any]] = []
@@ -134,19 +152,19 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
         if len(formats) >= MAX_FORMATS:
             break
     if not formats:
-        return {"ok": False, "error": "NO_MEDIA", "message": "No direct public media formats were found."}
+        return {"ok": False, "error": "no_media"}
 
     result: dict[str, Any] = {
         "ok": True,
-        "title": str(info.get("title") or "")[:300],
+        "title": str(info.get("title") or "Media")[:300],
         "author": str(info.get("uploader") or info.get("channel") or "")[:100],
         "formats": formats,
+        "contentType": "video" if any(f["kind"] == "video" for f in formats) else "audio",
     }
     thumbnail = info.get("thumbnail")
     if isinstance(thumbnail, str) and thumbnail.startswith("https://"):
         result["thumbnail"] = thumbnail[:2048]
     duration = info.get("duration")
     if isinstance(duration, (int, float)) and 0 <= duration <= 259200:
-        result["duration"] = duration
-    result["contentType"] = "video" if any(f["kind"] == "video" for f in formats) else "audio"
+        result["duration"] = int(duration)
     return result
