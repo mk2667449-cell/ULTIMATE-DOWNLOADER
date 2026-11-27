@@ -11,38 +11,23 @@
     "traces": { "enabled": true, "head_sampling_rate": 0.05 }
   },
 
-  // Cron: every minute (broadcast pump + job recovery), 15-min cleanup and hourly checks run inside the same trigger.
   "triggers": { "crons": ["* * * * *"] },
 
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "ultimate-downloader-db",
-      // Replace with the id printed by: npx wrangler d1 create ultimate-downloader-db
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_id": "e748fdbb-daf9-46d7-92b5-d965380a6582",
       "migrations_dir": "migrations"
     }
-  },
+  ],
 
   "vars": {
     "APP_VERSION": "1.0.0"
   }
 
-  // ── Optional: Cloudflare Queues ────────────────────────────────────────────
-  // The bot works WITHOUT Queues (it falls back to ctx.waitUntil + Cron).
-  // To enable Queues: create them first (see docs/DEPLOYMENT.md), then uncomment.
-  //
-  // "queues": {
-  //   "producers": [
-  //     { "binding": "DOWNLOAD_QUEUE", "queue": "ultimate-downloads" },
-  //     { "binding": "BROADCAST_QUEUE", "queue": "ultimate-broadcast" }
-  //   ],
-  //   "consumers": [
-  //     { "queue": "ultimate-downloads", "max_batch_size": 5, "max_retries": 2 },
-  //     { "queue": "ultimate-broadcast", "max_batch_size": 1, "max_retries": 5 }
-  //   ]
-  // }
-  //
-  // Secrets (never put them here) — set with: npx wrangler secret put <NAME>
-  //   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, OWNER_ID, PROVIDER_API_URL, PROVIDER_API_KEY
+  // Optional Queues remain disabled until explicitly provisioned.
+  // Secrets must be configured separately in Cloudflare:
+  // TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, OWNER_ID,
+  // PROVIDER_API_URL, PROVIDER_API_KEY
 }
