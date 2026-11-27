@@ -1,0 +1,36 @@
+{
+  "name": "ultimate-social-downloader-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ULTIMATE SOCIAL DOWNLOADER BOT — Telegram multi-platform media downloader on Cloudflare Workers + D1",
+  "author": "SALEH AL-KHULAIFI — صالح الخليفي",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test \"tests/**/*.test.ts\"",
+    "check:project": "node scripts/check-project.mjs",
+    "build": "wrangler deploy --dry-run --outdir=dist",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "webhook:set": "node scripts/set-webhook.mjs set",
+    "webhook:info": "node scripts/set-webhook.mjs info",
+    "webhook:delete": "node scripts/set-webhook.mjs delete",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run check:project && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@types/node": "^22.0.0",
+    "eslint": "^9.0.0",
+    "prettier": "^3.3.0",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.0.0",
+    "wrangler": "^4.0.0"
+  }
+}
