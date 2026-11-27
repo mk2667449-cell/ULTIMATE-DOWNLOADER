@@ -46,13 +46,11 @@ def validate_target(raw_url: str, platform: str) -> str:
             raise ValueError()
         # Reject literal IPs and local/reserved names before yt-dlp sees the URL.
         try:
-            ip = ipaddress.ip_address(host)
-            if not ip.is_global:
-                raise ValueError()
-            raise ValueError()
-        except ValueError as exc:
-            if str(exc):
-                raise
+            ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            raise ValueError("literal IP hosts are not allowed")
         if host in {"localhost", "localhost.localdomain"} or host.endswith((".local", ".internal", ".test")):
             raise ValueError()
         return raw_url
@@ -68,9 +66,9 @@ def _safe_format(fmt: dict[str, Any], index: int) -> dict[str, Any] | None:
         return None
     vcodec = fmt.get("vcodec")
     acodec = fmt.get("acodec")
-    if vcodec and vcodec != "none":
+    if vcodec and vcodec != "none" and acodec and acodec != "none":
         kind = "video"
-    elif acodec and acodec != "none":
+    elif acodec and acodec != "none" and (not vcodec or vcodec == "none"):
         kind = "audio"
     else:
         return None
