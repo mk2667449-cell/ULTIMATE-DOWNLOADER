@@ -186,6 +186,20 @@ describe('DownloadEngine', () => {
     return { e, resolver, tick: (s: number) => (t += s) };
   }
 
+  it('recognizes TikTok /t/ share links, short links, and canonical video URLs', async () => {
+    const { e } = await engine();
+    const share = e.detect('https://www.tiktok.com/t/ZS9PsCndQB6GP-0AcN2/');
+    assert.equal(share.provider.id, 'tiktok');
+    assert.equal(share.parsed.contentType, 'video');
+    assert.equal(share.parsed.contentId, 'ZS9PsCndQB6GP-0AcN2');
+    const short = e.detect('https://vm.tiktok.com/ZSsSrTaTQ/');
+    assert.equal(short.provider.id, 'tiktok');
+    assert.equal(short.parsed.needsExpansion, true);
+    const canonical = e.detect('https://www.tiktok.com/@creator/video/7234567890123456789');
+    assert.equal(canonical.provider.id, 'tiktok');
+    assert.equal(canonical.parsed.contentId, '7234567890123456789');
+  });
+
   it('analyzes a link end to end', async () => {
     const { e } = await engine();
     const { provider, info } = await e.analyze('https://www.tiktok.com/@u/video/7234567890123456789');
