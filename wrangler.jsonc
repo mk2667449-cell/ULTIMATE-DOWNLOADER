@@ -17,7 +17,7 @@
     {
       "binding": "DB",
       "database_name": "ultimate-downloader-db",
-      "database_id": "e748fdbb-daf9-46d7-92b5-d965380a6582",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
       "migrations_dir": "migrations"
     }
   ],
