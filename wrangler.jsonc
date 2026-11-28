@@ -26,7 +26,8 @@
   ],
 
   "vars": {
-    "APP_VERSION": "1.0.1"
+    "APP_VERSION": "1.0.1",
+    "PROVIDER_API_URL": "https://ultimate-downloader-resolver.onrender.com"
   }
 
   // Optional Queues remain disabled until explicitly provisioned.
