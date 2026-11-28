@@ -125,7 +125,7 @@ describe('bounded downloads', () => {
     const headers = new Headers(seen);
     assert.equal(headers.get('referer'), 'https://www.tiktok.com/');
     assert.equal(headers.get('origin'), 'https://www.tiktok.com');
-    assert.match(headers.get('user-agent') ?? '', /Chrome\\/131/);
+    assert.match(headers.get('user-agent') ?? '', new RegExp('Chrome/131'));
     assert.equal(blob.size, 3);
   });
   it('rejects when content-length exceeds the limit', async () => {
