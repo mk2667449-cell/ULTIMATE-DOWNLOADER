@@ -58,6 +58,9 @@ export interface ResolverDiagnosis {
   host: string | null;
   healthStatus: number | null;
   healthMs: number | null;
+  authStatus: number | null;
+  authMs: number | null;
+  authError: string | null;
   error: string | null;
 }
 

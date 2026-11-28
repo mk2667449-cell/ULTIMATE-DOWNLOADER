@@ -64,21 +64,48 @@ export class HttpResolver implements Resolver {
 
   async diagnose(): Promise<ResolverDiagnosis> {
     if (!this.configured) {
-      return { configured: false, host: null, healthStatus: null, healthMs: null, error: 'PROVIDER_API_URL غير مضبوط أو لا يبدأ بـ https://' };
+      return { configured: false, host: null, healthStatus: null, healthMs: null, authStatus: null, authMs: null, authError: null, error: 'PROVIDER_API_URL غير مضبوط أو لا يبدأ بـ https://' };
     }
     const host = new URL(this.baseUrl).host;
     const started = Date.now();
+    let healthStatus: number | null = null;
+    let healthMs: number | null = null;
+    let authStatus: number | null = null;
+    let authMs: number | null = null;
+    let error: string | null = null;
+    let authError: string | null = null;
     try {
-      const res = await this.fetchImpl(`${this.baseUrl}/health`, {
+      const res = await this.fetchImpl(${this.baseUrl}/health, {
         method: 'GET',
         headers: this.headers(false),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
+      healthStatus = res.status;
+      healthMs = Date.now() - started;
       void res.body?.cancel().catch(() => undefined);
-      return { configured: true, host, healthStatus: res.status, healthMs: Date.now() - started, error: null };
     } catch (e) {
-      return { configured: true, host, healthStatus: null, healthMs: Date.now() - started, error: e instanceof Error ? e.name : 'network error' };
+      healthMs = Date.now() - started;
+      error = e instanceof Error ? e.name : 'network error';
+      return { configured: true, host, healthStatus, healthMs, authStatus, authMs, authError, error };
     }
+    const authStarted = Date.now();
+    try {
+      const res = await this.fetchImpl(${this.baseUrl}/auth-check, {
+        method: 'GET',
+        headers: this.headers(false),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      authStatus = res.status;
+      authMs = Date.now() - authStarted;
+      void res.body?.cancel().catch(() => undefined);
+      if (res.status === 401 || res.status === 403) authError = 'مفتاح Cloudflare لا يطابق مفتاح Resolver في Render.';
+      else if (res.status === 503) authError = 'RESOLVER_API_KEY غير مضبوط أو أقصر من 32 حرفًا في Render.';
+      else if (res.status === 404) authError = 'خدمة Resolver قديمة؛ لم يتم نشر مسار /auth-check بعد.';
+    } catch (e) {
+      authMs = Date.now() - authStarted;
+      authError = e instanceof Error ? e.name : 'network error';
+    }
+    return { configured: true, host, healthStatus, healthMs, authStatus, authMs, authError, error };
   }
 
   async resolve(url: string, platform: PlatformId): Promise<RawResolverResult> {

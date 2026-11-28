@@ -120,8 +120,9 @@ describe('HttpResolver (external provider client)', () => {
     assert.equal(d.configured, true);
     assert.equal(d.host, 'resolver.example.com');
     assert.equal(d.healthStatus, 200);
-    assert.equal(seen.length, 2);
-    assert.ok(seen.every((x) => x.url === 'https://resolver.example.com/health'));
+    assert.equal(d.authStatus, 200);
+    assert.equal(seen.length, 3);
+    assert.deepEqual(seen.map((x) => x.url), ['https://resolver.example.com/health', 'https://resolver.example.com/health', 'https://resolver.example.com/auth-check']);
     assert.ok(seen.every((x) => x.headers.Authorization === 'Bearer k' && x.headers['X-API-Key'] === 'k'));
   });
   it('retries once on 5xx and then succeeds', async () => {
