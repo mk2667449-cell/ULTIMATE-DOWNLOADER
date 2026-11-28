@@ -91,7 +91,10 @@ for (const n of graph.keys()) if (!state.has(n)) dfs(n, []);
 const wrangler = existsSync(join(root, 'wrangler.jsonc')) ? readFileSync(join(root, 'wrangler.jsonc'), 'utf8') : '';
 if (!/"main"\s*:\s*"src\/index\.ts"/.test(wrangler)) fail('wrangler.jsonc: main must be src/index.ts');
 if (!/"binding"\s*:\s*"DB"/.test(wrangler)) fail('wrangler.jsonc: D1 binding "DB" missing');
-if (/"database_id"\s*:\s*"[0-9a-f]{8}-/.test(wrangler)) fail('wrangler.jsonc: a real database_id is committed (use the placeholder)');
+const configuredD1Id = wrangler.match(/"database_id"\s*:\s*"([^"]+)"/)?.[1];
+const productionD1Id = 'e748fdbb-daf9-46d7-92b5-d965380a6582';
+// This private repository targets one production Worker and must retain its existing D1 binding.
+if (configuredD1Id !== productionD1Id) fail('wrangler.jsonc: database_id must match the existing production D1 database');
 if (/TELEGRAM_BOT_TOKEN"\s*:|OWNER_ID"\s*:/.test(wrangler.replace(/\/\/.*$/gm, ''))) fail('wrangler.jsonc: secrets must not be listed under "vars"');
 
 if (problems.length > 0) {
