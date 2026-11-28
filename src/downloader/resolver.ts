@@ -75,7 +75,7 @@ export class HttpResolver implements Resolver {
     let error: string | null = null;
     let authError: string | null = null;
     try {
-      const res = await this.fetchImpl(${this.baseUrl}/health, {
+      const res = await this.fetchImpl(`${this.baseUrl}/health`, {
         method: 'GET',
         headers: this.headers(false),
         signal: AbortSignal.timeout(this.timeoutMs),
@@ -90,7 +90,7 @@ export class HttpResolver implements Resolver {
     }
     const authStarted = Date.now();
     try {
-      const res = await this.fetchImpl(${this.baseUrl}/auth-check, {
+      const res = await this.fetchImpl(`${this.baseUrl}/auth-check`, {
         method: 'GET',
         headers: this.headers(false),
         signal: AbortSignal.timeout(this.timeoutMs),
