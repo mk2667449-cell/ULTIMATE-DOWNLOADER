@@ -331,7 +331,7 @@ export class DownloadService {
       }
     }
     const blob = kind === 'video' && info.platform === 'tiktok' && this.app.resolver.downloadMedia
-      ? await this.app.resolver.downloadMedia(fmt.url, max)
+      ? await this.app.resolver.downloadMedia(info.canonicalUrl, fmt.id, max)
       : await fetchBounded(fmt.url, max, this.app.fetchImpl);
     try {
       await send({ data: blob, filename: safeFileName(info, fmt) });
