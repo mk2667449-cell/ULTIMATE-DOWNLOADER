@@ -144,8 +144,8 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
         client_attempts: list[dict[str, Any]] = [{}]
         if platform == "youtube":
             client_attempts.extend([
+                {"extractor_args": {"youtube": {"player_client": ["web_safari"]}}},
                 {"extractor_args": {"youtube": {"player_client": ["tv"]}}},
-                {"extractor_args": {"youtube": {"player_client": ["android_vr"]}}},
             ])
         info = None
         last_download_error: Exception | None = None
@@ -167,7 +167,10 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
             raise last_download_error
     except yt_dlp.utils.DownloadError as exc:
         message = str(exc).lower()
-        if any(word in message for word in ("private", "login", "sign in", "authentication", "cookies", "not a bot")):
+        if any(marker in message for marker in ("not a bot", "confirm you're not a bot")):
+            # A datacenter/IP challenge is not proof that the video is private or login-gated.
+            error = "resolver_error"
+        elif any(word in message for word in ("private", "login", "sign in", "authentication", "cookies")):
             error = "login_required"
         elif any(word in message for word in ("removed", "not available", "unavailable", "deleted", "does not exist")):
             error = "unavailable"
