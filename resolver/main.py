@@ -11,7 +11,7 @@ import yt_dlp
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Ultimate Downloader Resolver", version="1.0.2")
+app = FastAPI(title="Ultimate Downloader Resolver", version="1.0.3")
 API_KEY = os.getenv("RESOLVER_API_KEY", "").strip()
 MAX_FORMATS = 40
 PLATFORM_HOSTS = {
@@ -132,11 +132,20 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
             error = "unavailable"
         elif "drm" in message:
             error = "drm"
+        elif any(word in message for word in (
+            "timed out", "timeout", "connection reset", "connection refused",
+            "temporary failure", "network is unreachable", "name or service not known",
+            "http error 429", "http error 5", "502", "503", "504",
+            "unable to download webpage",
+        )):
+            error = "resolver_error"
         else:
             error = "no_media"
         return {"ok": False, "error": error}
     except Exception:
-        return {"ok": False, "error": "unavailable"}
+        # Unexpected resolver/runtime faults must never be mislabeled as deleted media.
+        # The Worker treats resolver_error as retryable and will wake/retry the job.
+        return {"ok": False, "error": "resolver_error"}
 
     if not isinstance(info, dict) or info.get("_type") == "playlist":
         return {"ok": False, "error": "no_media"}
