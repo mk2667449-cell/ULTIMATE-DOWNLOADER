@@ -108,7 +108,7 @@ export class HttpResolver implements Resolver {
     return { configured: true, host, healthStatus, healthMs, authStatus, authMs, authError, error };
   }
 
-  async downloadMedia(url: string, maxBytes: number): Promise<Blob> {
+  async downloadMedia(sourceUrl: string, formatId: string, maxBytes: number): Promise<Blob> {
     if (!this.configured) throw new AppError('RESOLVER_NOT_CONFIGURED', 'resolver is not configured');
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 100 * 1024 * 1024) {
       throw new AppError('FILE_TOO_LARGE', 'invalid media size limit');
@@ -118,7 +118,7 @@ export class HttpResolver implements Resolver {
       res = await this.fetchImpl(`${this.baseUrl}/download`, {
         method: 'POST',
         headers: this.headers(true),
-        body: JSON.stringify({ url, max_bytes: maxBytes }),
+        body: JSON.stringify({ source_url: sourceUrl, format_id: formatId, max_bytes: maxBytes }),
         signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
       });
     } catch (e) {
