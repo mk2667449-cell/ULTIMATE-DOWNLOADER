@@ -27,6 +27,9 @@ export async function runScheduled(env: Env, ctx: ExecutionContext | undefined, 
   await safe('jobs.recover', () => app.download.recoverStuck());
   await safe('jobs.expire', () => app.download.expireJobs());
 
+  // Keep free-tier resolver hosts awake (Render sleeps after periods without traffic).
+  if (minute % 10 === 0) await safe('resolver.keepalive', () => app.engine.wakeResolver());
+
   if (minute % 15 === 0) {
     await safe('cleanup', async () => {
       await app.cache.purge(now);

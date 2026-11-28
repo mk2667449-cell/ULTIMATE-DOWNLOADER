@@ -1,6 +1,6 @@
 import { AppError } from '../utils/errors.ts';
 import type { PlatformId } from '../types/index.ts';
-import type { RawResolverResult, Resolver } from './types.ts';
+import type { RawResolverResult, Resolver, ResolverDiagnosis } from './types.ts';
 import { parseResolverResponse } from './media.ts';
 import { readTextLimited } from './validator.ts';
 
@@ -13,6 +13,7 @@ export interface HttpResolverOptions {
 }
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
+const COLD_STATUSES = new Set([502, 503, 504, 521, 522, 523, 524]);
 
 /**
  * Talks to an external media-resolution service over HTTPS.
@@ -34,7 +35,77 @@ export class HttpResolver implements Resolver {
     this.apiKey = opts.apiKey;
     this.fetchImpl = opts.fetchImpl;
     this.timeoutMs = opts.timeoutMs ?? 20_000;
+
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  }
+
+  private headers(json: boolean): Record<string, string> {
+    return {
+      Accept: 'application/json',
+      ...(json ? { 'Content-Type': 'application/json' } : {}),
+      ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}`, 'X-API-Key': this.apiKey } : {}),
+    };
+  }
+
+  /** Best-effort ping used to wake free-tier hosts. */
+  async wake(): Promise<void> {
+    if (!this.configured) return;
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/health`, {
+        method: 'GET',
+        headers: this.headers(false),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      void res.body?.cancel().catch(() => undefined);
+    } catch {
+      // best effort; the next scheduled retry will check again
+    }
+  }
+
+  async diagnose(): Promise<ResolverDiagnosis> {
+    if (!this.configured) {
+      return { configured: false, host: null, healthStatus: null, healthMs: null, authStatus: null, authMs: null, authError: null, error: 'PROVIDER_API_URL غير مضبوط أو لا يبدأ بـ https://' };
+    }
+    const host = new URL(this.baseUrl).host;
+    const started = Date.now();
+    let healthStatus: number | null = null;
+    let healthMs: number | null = null;
+    let authStatus: number | null = null;
+    let authMs: number | null = null;
+    let error: string | null = null;
+    let authError: string | null = null;
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/health`, {
+        method: 'GET',
+        headers: this.headers(false),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      healthStatus = res.status;
+      healthMs = Date.now() - started;
+      void res.body?.cancel().catch(() => undefined);
+    } catch (e) {
+      healthMs = Date.now() - started;
+      error = e instanceof Error ? e.name : 'network error';
+      return { configured: true, host, healthStatus, healthMs, authStatus, authMs, authError, error };
+    }
+    const authStarted = Date.now();
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/auth-check`, {
+        method: 'GET',
+        headers: this.headers(false),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      authStatus = res.status;
+      authMs = Date.now() - authStarted;
+      void res.body?.cancel().catch(() => undefined);
+      if (res.status === 401 || res.status === 403) authError = 'مفتاح Cloudflare لا يطابق مفتاح Resolver في Render.';
+      else if (res.status === 503) authError = 'RESOLVER_API_KEY غير مضبوط أو أقصر من 32 حرفًا في Render.';
+      else if (res.status === 404) authError = 'خدمة Resolver قديمة؛ لم يتم نشر مسار /auth-check بعد.';
+    } catch (e) {
+      authMs = Date.now() - authStarted;
+      authError = e instanceof Error ? e.name : 'network error';
+    }
+    return { configured: true, host, healthStatus, healthMs, authStatus, authMs, authError, error };
   }
 
   async resolve(url: string, platform: PlatformId): Promise<RawResolverResult> {
@@ -57,11 +128,7 @@ export class HttpResolver implements Resolver {
     try {
       res = await this.fetchImpl(`${this.baseUrl}/resolve`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
-        },
+        headers: this.headers(true),
         body: JSON.stringify({ url, platform }),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
@@ -69,9 +136,13 @@ export class HttpResolver implements Resolver {
       const timeout = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
       throw new AppError(timeout ? 'RESOLVER_TIMEOUT' : 'RESOLVER_FAILED', 'resolver request failed', { retryable: true, cause: e });
     }
-    if (res.status === 404 || res.status === 410 || res.status === 451) {
+    if (COLD_STATUSES.has(res.status)) {
       void res.body?.cancel().catch(() => undefined);
-      throw new AppError('CONTENT_UNAVAILABLE', `resolver status ${res.status}`);
+      throw new AppError('RESOLVER_FAILED', `resolver status ${res.status} (service may be asleep)`, { retryable: true });
+    }
+    if (res.status === 401 || res.status === 403) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new AppError('RESOLVER_AUTH', `resolver rejected the API key (status ${res.status})`);
     }
     if (res.status === 429) {
       void res.body?.cancel().catch(() => undefined);
@@ -81,17 +152,21 @@ export class HttpResolver implements Resolver {
       void res.body?.cancel().catch(() => undefined);
       throw new AppError('RESOLVER_FAILED', `resolver status ${res.status}`, { retryable: true });
     }
-    if (!res.ok) {
-      void res.body?.cancel().catch(() => undefined);
-      throw new AppError('RESOLVER_FAILED', `resolver status ${res.status}`);
-    }
     const text = await readTextLimited(res, MAX_RESPONSE_BYTES);
     let json: unknown;
     try {
       json = JSON.parse(text);
     } catch {
-      throw new AppError('RESOLVER_FAILED', 'resolver returned invalid JSON');
+      json = undefined;
     }
+    const structured = typeof json === 'object' && json !== null && 'ok' in (json as Record<string, unknown>);
+    if (res.status === 404 && !structured) {
+      throw new AppError('RESOLVER_MISCONFIGURED', 'resolver endpoint returned 404 without a structured JSON body: check PROVIDER_API_URL');
+    }
+    if (!res.ok && !structured) {
+      throw new AppError(res.status === 410 || res.status === 451 ? 'CONTENT_UNAVAILABLE' : 'RESOLVER_FAILED', `resolver status ${res.status}`);
+    }
+    if (json === undefined) throw new AppError('RESOLVER_FAILED', 'resolver returned invalid JSON');
     return parseResolverResponse(json);
   }
 }

@@ -47,6 +47,21 @@ export type RawResolverResult = ResolverSuccess | ResolverFailure;
 export interface Resolver {
   readonly configured: boolean;
   resolve(url: string, platform: PlatformId): Promise<RawResolverResult>;
+  /** Wakes a sleeping resolver host (best effort). */
+  wake?(): Promise<void>;
+  /** Checks resolver reachability for the admin diagnostic. */
+  diagnose?(): Promise<ResolverDiagnosis>;
+}
+
+export interface ResolverDiagnosis {
+  configured: boolean;
+  host: string | null;
+  healthStatus: number | null;
+  healthMs: number | null;
+  authStatus: number | null;
+  authMs: number | null;
+  authError: string | null;
+  error: string | null;
 }
 
 export type { MediaInfo };

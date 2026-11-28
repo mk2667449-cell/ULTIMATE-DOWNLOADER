@@ -75,7 +75,7 @@ async function systemScreen(ctx: AdminCtx): Promise<Screen> {
 
 <b>آخر الأخطاء/التحذيرات:</b>
 ${errors}`;
-  return { text, keyboard: kb([cb('🔄 تحديث', 'a:sy'), cb('🔙 لوحة التحكم', 'a:home')]) };
+  return { text, keyboard: kb([cb('🔌 اختبار خدمة التنزيل', 'a:sr')], [cb('🔄 تحديث', 'a:sy'), cb('🔙 لوحة التحكم', 'a:home')]) };
 }
 
 /* ───────────────────────── dispatch ───────────────────────── */
@@ -109,6 +109,27 @@ export async function handleAdminCallback(c: CallbackCtx, parts: string[]): Prom
     await ctx.answer('تم الإلغاء');
     await c.app.adminState.clear(c.fromId);
     await ctx.show(await homeScreen(c.app, staff));
+    return true;
+  }
+  if (section === 'sr') {
+    need(ctx, 'system.view');
+    await ctx.answer('جاري الاختبار…');
+    const d = await c.app.engine.diagnoseResolver();
+    const lines = !d
+      ? ['⚪️ لا توجد معلومات.']
+      : [
+          `🌐 المضيف: <code>${escapeHtml(d.host ?? '—')}</code>`,
+          `⚙️ مُهيأة: ${d.configured ? 'نعم' : 'لا'}`,
+          `📡 GET /health: ${d.healthStatus === null ? '🔴 لا استجابة' : d.healthStatus === 200 ? '🟢 200' : `🟠 ${d.healthStatus}`}${d.healthMs !== null ? ` (${d.healthMs} ms)` : ''}`,
+          `🔐 GET /auth-check: ${d.authStatus === null ? '🔴 لا استجابة' : d.authStatus === 200 ? '🟢 المفتاح صحيح' : `🔴 ${d.authStatus}`}${d.authMs !== null ? ` (${d.authMs} ms)` : ''}`,
+          d.error ? `❗ ${escapeHtml(d.error)}` : '',
+          d.authError ? `❗ ${escapeHtml(d.authError)}` : '',
+          'ℹ️ فحص المصادقة يتحقق من المفتاح دون بدء تنزيل فيديو.',
+          d.healthStatus === 404 ? '👉 404 = اسم الخدمة في PROVIDER_API_URL غير صحيح (أو المسار /health غير موجود).' : '',
+          d.healthStatus !== null && d.healthStatus >= 502 ? '👉 الخدمة نائمة أو متعطلة (قد تنام خدمة Render المجانية بعد الخمول).' : '',
+          d.healthMs !== null && d.healthMs > 8000 ? '👉 الاستجابة بطيئة؛ قد تكون الخدمة قد استيقظت للتو.' : '',
+        ].filter(Boolean);
+    await ctx.show({ text: `🔌 <b>اختبار خدمة التنزيل</b>\n\n${lines.join('\n')}`, keyboard: kb([cb('🔁 إعادة الاختبار', 'a:sr')], [cb('🔙 حالة النظام', 'a:sy')]) });
     return true;
   }
   if (section === 'sy') {

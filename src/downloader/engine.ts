@@ -6,7 +6,7 @@ import { detect } from './detector.ts';
 import type { Detection } from './detector.ts';
 import type { BaseProvider } from './providers/base.provider.ts';
 import type { ProviderRegistry } from './providers/index.ts';
-import type { Resolver } from './types.ts';
+import type { Resolver, ResolverDiagnosis } from './types.ts';
 import { expandRedirects } from './validator.ts';
 
 export interface EngineOptions {
@@ -41,6 +41,15 @@ export class DownloadEngine {
 
   get resolverConfigured(): boolean {
     return this.o.resolver.configured;
+  }
+
+  /** Best-effort wake-up of a sleeping resolver host. */
+  async wakeResolver(): Promise<void> {
+    await this.o.resolver.wake?.();
+  }
+
+  async diagnoseResolver(): Promise<ResolverDiagnosis | null> {
+    return (await this.o.resolver.diagnose?.()) ?? null;
   }
 
   detect(rawUrl: string): Detection {

@@ -5,6 +5,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-25",
 
+  // Preserve dashboard variables such as PROVIDER_API_URL during deployment.
+  "keep_vars": true,
+
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "head_sampling_rate": 1 },
@@ -17,13 +20,14 @@
     {
       "binding": "DB",
       "database_name": "ultimate-downloader-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_id": "e748fdbb-daf9-46d7-92b5-d965380a6582",
       "migrations_dir": "migrations"
     }
   ],
 
   "vars": {
-    "APP_VERSION": "1.0.0"
+    "APP_VERSION": "1.0.1",
+    "PROVIDER_API_URL": "https://ultimate-downloader-resolver.onrender.com"
   }
 
   // Optional Queues remain disabled until explicitly provisioned.

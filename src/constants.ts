@@ -1,6 +1,6 @@
 export const APP_NAME = 'ULTIMATE DOWNLOADER';
 export const DEFAULT_DEVELOPER = 'SALEH AL-KHULAIFI — صالح الخليفي';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 /** Telegram hard limit for callback_data. */
 export const MAX_CALLBACK_BYTES = 64;
 /** Telegram will fetch media by URL only up to this size (Bot API). */

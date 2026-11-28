@@ -110,8 +110,35 @@ export class DownloadService {
       if (fresh) await this.showCard(fresh, info, prepared.provider.displayName);
     } catch (e) {
       const current = await repo.get(jobId);
-      if (current) await this.fail(current, e);
+      if (!current) return;
+      const err = toAppError(e);
+      // Park temporary resolver failures and let Cron retry without asking the user to resend.
+      if (err.retryable && current.attempts < MAX_ATTEMPTS) {
+        const parked = await repo.transition(jobId, ['VALIDATING', 'PROCESSING'], 'RECEIVED', this.app.now());
+        if (parked) {
+          await this.app.logger.warn('download.retry_scheduled', { downloadId: jobId, platform: current.platform, code: err.code, attempt: current.attempts });
+          this.app.waitUntil(this.app.engine.wakeResolver());
+          if (current.status_message_id) {
+            await this.app.tg.editMessageText(current.chat_id, current.status_message_id, ar.retrying, { parseMode: 'HTML' }).catch(() => undefined);
+          }
+          return;
+        }
+      }
+      await this.alertOwnerIfMisconfigured(err);
+      await this.fail(current, err);
     }
+  }
+
+  /** Configuration problems are invisible to end users, so notify the owner at most once every six hours. */
+  private async alertOwnerIfMisconfigured(err: AppError): Promise<void> {
+    const hints: Partial<Record<AppError['code'], string>> = {
+      RESOLVER_NOT_CONFIGURED: 'المتغير <code>PROVIDER_API_URL</code> غير مضبوط أو لا يبدأ بـ https://',
+      RESOLVER_MISCONFIGURED: 'عنوان <code>PROVIDER_API_URL</code> يرجع 404: تحقق من اسم خدمة Render والمسار.',
+      RESOLVER_AUTH: 'مفتاح <code>RESOLVER_API_KEY</code> في Cloudflare لا يطابق مفتاح الخدمة في Render.',
+    };
+    const hint = hints[err.code];
+    if (!hint) return;
+    await this.app.notifyOwner('resolver-' + err.code, `⚠️ <b>خدمة التنزيل تحتاج إلى ضبط</b>\n\n${hint}\n\nافتح لوحة الإدارة ← حالة النظام ← اختبار خدمة التنزيل.`);
   }
 
   private async showCard(job: DownloadRow, info: MediaInfo, platformName: string): Promise<void> {
@@ -359,6 +386,12 @@ export class DownloadService {
         this.app.enqueueDownload({ type: 'analyze', downloadId: job.id });
         retried++;
       }
+    }
+    // Jobs parked after a transient resolver failure are retried after a 15-second cooldown.
+    for (const job of await this.app.downloads.dueRetries(now - 15)) {
+      await this.app.downloads.patch(job.id, now, {});
+      this.app.enqueueDownload({ type: 'analyze', downloadId: job.id });
+      retried++;
     }
     for (const job of await this.app.downloads.stuckSending(now - 300)) {
       await this.fail(job, new AppError('INTERRUPTED', 'sending stalled'));

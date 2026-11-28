@@ -163,7 +163,16 @@ export class DownloadsRepo {
   /** Jobs that are "running" but have not progressed for a while (crash / timeout recovery). */
   stuck(olderThan: number, limit = 20): Promise<DownloadRow[]> {
     return this.db.all<DownloadRow>(
-      `SELECT * FROM downloads WHERE status IN ('RECEIVED','VALIDATING','PROCESSING') AND updated_at < ? ORDER BY id LIMIT ?`,
+      `SELECT * FROM downloads WHERE (status IN ('VALIDATING','PROCESSING') OR (status = 'RECEIVED' AND attempts = 0)) AND updated_at < ? ORDER BY id LIMIT ?`,
+      olderThan,
+      limit,
+    );
+  }
+
+  /** Jobs parked after a temporary resolver failure; retry after a short cooldown. */
+  dueRetries(olderThan: number, limit = 20): Promise<DownloadRow[]> {
+    return this.db.all<DownloadRow>(
+      `SELECT * FROM downloads WHERE status = 'RECEIVED' AND attempts > 0 AND updated_at < ? ORDER BY id LIMIT ?`,
       olderThan,
       limit,
     );

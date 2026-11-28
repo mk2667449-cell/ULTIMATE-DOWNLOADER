@@ -537,3 +537,36 @@ describe('review fixes: strict callback ids', () => {
     }
   });
 });
+
+describe('resolver recovery and configuration errors', () => {
+  const retryable = (): AppError => new AppError('RESOLVER_FAILED', 'status 502', { retryable: true });
+
+  it('parks a temporary resolver failure and retries it automatically without resending the link', async () => {
+    const h = await createHarness();
+    h.resolver.fallback = retryable();
+    await h.say(ALICE, LINK);
+    let job = await lastJob(h);
+    assert.equal(job?.['status'], 'RECEIVED');
+    assert.equal(job?.['attempts'], 1);
+    assert.ok(h.tg.of('edit', ALICE).some((e) => e.text?.includes('تستيقظ')));
+
+    h.resolver.fallback = okResult();
+    h.advance(20);
+    const app = h.app();
+    await app.download.recoverStuck();
+    await app.settle();
+    job = await lastJob(h);
+    assert.equal(job?.['status'], 'READY');
+    assert.equal(job?.['attempts'], 2);
+  });
+
+  it('does not tell the user that content is deleted when the resolver is misconfigured', async () => {
+    const h = await createHarness();
+    h.resolver.fallback = new AppError('RESOLVER_MISCONFIGURED');
+    await h.say(ALICE, LINK);
+    const texts = h.tg.texts(ALICE).join('\n');
+    assert.ok(texts.includes('عنوان خدمة التنزيل غير صحيح'));
+    assert.ok(!texts.includes('المحتوى غير متاح'));
+    assert.equal((await lastJob(h))?.['error_code'], 'RESOLVER_MISCONFIGURED');
+  });
+});

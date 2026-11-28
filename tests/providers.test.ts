@@ -106,7 +106,24 @@ describe('HttpResolver (external provider client)', () => {
     assert.equal(seen?.url, 'https://resolver.example.com/resolve');
     assert.equal(seen?.init?.method, 'POST');
     assert.equal((seen?.init?.headers as Record<string, string>)['Authorization'], 'Bearer k');
+    assert.equal((seen?.init?.headers as Record<string, string>)['X-API-Key'], 'k');
     assert.deepEqual(JSON.parse(String(seen?.init?.body)), { url: 'https://www.tiktok.com/@u/video/1', platform: 'tiktok' });
+  });
+  it('wakes and diagnoses the resolver health endpoint', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    const r = make(async (input, init) => {
+      seen.push({ url: String(input), headers: init?.headers as Record<string, string> });
+      return jsonResponse({ status: 'ok' });
+    });
+    await r.wake();
+    const d = await r.diagnose();
+    assert.equal(d.configured, true);
+    assert.equal(d.host, 'resolver.example.com');
+    assert.equal(d.healthStatus, 200);
+    assert.equal(d.authStatus, 200);
+    assert.equal(seen.length, 3);
+    assert.deepEqual(seen.map((x) => x.url), ['https://resolver.example.com/health', 'https://resolver.example.com/health', 'https://resolver.example.com/auth-check']);
+    assert.ok(seen.every((x) => x.headers.Authorization === 'Bearer k' && x.headers['X-API-Key'] === 'k'));
   });
   it('retries once on 5xx and then succeeds', async () => {
     let n = 0;
@@ -123,17 +140,28 @@ describe('HttpResolver (external provider client)', () => {
     await assert.rejects(r.resolve('https://x.example.com/a', 'x'), (e: unknown) => code(e) === 'RESOLVER_FAILED');
     assert.equal(n, 2);
   });
-  it('maps HTTP statuses: 404/410 -> unavailable, 429 -> busy, 401 -> failed (no retry)', async () => {
-    const cases: [number, string][] = [[404, 'CONTENT_UNAVAILABLE'], [410, 'CONTENT_UNAVAILABLE'], [429, 'RESOLVER_BUSY'], [401, 'RESOLVER_FAILED']];
+  it('distinguishes wrong resolver paths, auth failures, unavailable content, and busy responses', async () => {
+    const cases: [number, string][] = [
+      [404, 'RESOLVER_MISCONFIGURED'],
+      [410, 'CONTENT_UNAVAILABLE'],
+      [451, 'CONTENT_UNAVAILABLE'],
+      [429, 'RESOLVER_BUSY'],
+      [401, 'RESOLVER_AUTH'],
+      [403, 'RESOLVER_AUTH'],
+    ];
     for (const [status, expected] of cases) {
       let n = 0;
       const r = make(async () => {
         n++;
-        return new Response('x', { status });
+        return new Response('not found', { status });
       });
       await assert.rejects(r.resolve('https://x.example.com/a', 'x'), (e: unknown) => code(e) === expected, String(status));
       assert.equal(n, 1, `status ${status} must not be retried`);
     }
+  });
+  it('accepts a structured resolver response for genuinely unavailable media', async () => {
+    const r = make(async () => jsonResponse({ ok: false, error: 'unavailable' }, 404));
+    assert.deepEqual(await r.resolve('https://x.example.com/a', 'x'), { ok: false, error: 'unavailable' });
   });
   it('maps timeouts to RESOLVER_TIMEOUT', async () => {
     const r = make(async () => {
@@ -154,7 +182,7 @@ describe('providers: capability honesty and error mapping', () => {
     const registry = createDefaultRegistry();
     const provider = registry.byId('tiktok');
     assert.ok(provider);
-    const cases: [string, string][] = [['private', 'CONTENT_PRIVATE'], ['login_required', 'CONTENT_PRIVATE'], ['drm', 'CONTENT_PRIVATE'], ['removed', 'CONTENT_UNAVAILABLE'], ['not_found', 'CONTENT_UNAVAILABLE'], ['unsupported', 'UNSUPPORTED_CONTENT'], ['no_media', 'NO_MEDIA'], ['weird', 'RESOLVER_FAILED']];
+    const cases: [string, string][] = [['private', 'CONTENT_PRIVATE'], ['login_required', 'CONTENT_PRIVATE'], ['drm', 'CONTENT_PRIVATE'], ['removed', 'CONTENT_UNAVAILABLE'], ['not_found', 'CONTENT_UNAVAILABLE'], ['unsupported', 'UNSUPPORTED_CONTENT'], ['no_media', 'NO_MEDIA'], ['resolver_error', 'RESOLVER_FAILED'], ['weird', 'RESOLVER_FAILED']];
     for (const [reason, expected] of cases) {
       const resolver = new FakeResolver();
       resolver.fallback = { ok: false, error: reason };
