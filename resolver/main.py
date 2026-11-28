@@ -195,7 +195,7 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
 
 # Only TikTok's known media delivery domains are accepted by the binary proxy.
 TIKTOK_MEDIA_SUFFIXES = (
-    "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com",
+    "tiktok.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com",
     "byteoversea.com", "ibytedtos.com", "muscdn.com",
 )
 
