@@ -106,7 +106,23 @@ describe('HttpResolver (external provider client)', () => {
     assert.equal(seen?.url, 'https://resolver.example.com/resolve');
     assert.equal(seen?.init?.method, 'POST');
     assert.equal((seen?.init?.headers as Record<string, string>)['Authorization'], 'Bearer k');
+    assert.equal((seen?.init?.headers as Record<string, string>)['X-API-Key'], 'k');
     assert.deepEqual(JSON.parse(String(seen?.init?.body)), { url: 'https://www.tiktok.com/@u/video/1', platform: 'tiktok' });
+  });
+  it('wakes and diagnoses the resolver health endpoint', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    const r = make(async (input, init) => {
+      seen.push({ url: String(input), headers: init?.headers as Record<string, string> });
+      return jsonResponse({ status: 'ok' });
+    });
+    await r.wake();
+    const d = await r.diagnose();
+    assert.equal(d.configured, true);
+    assert.equal(d.host, 'resolver.example.com');
+    assert.equal(d.healthStatus, 200);
+    assert.equal(seen.length, 2);
+    assert.ok(seen.every((x) => x.url === 'https://resolver.example.com/health'));
+    assert.ok(seen.every((x) => x.headers.Authorization === 'Bearer k' && x.headers['X-API-Key'] === 'k'));
   });
   it('retries once on 5xx and then succeeds', async () => {
     let n = 0;
