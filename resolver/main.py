@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import httpx
 import ipaddress
 import os
 import socket
@@ -9,6 +10,7 @@ from urllib.parse import urlsplit
 
 import yt_dlp
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Ultimate Downloader Resolver", version="1.0.3")
@@ -20,6 +22,10 @@ PLATFORM_HOSTS = {
     "youtube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
     "facebook": ("facebook.com", "fb.watch"),
 }
+
+class DownloadRequest(BaseModel):
+    url: str = Field(min_length=12, max_length=8192)
+    max_bytes: int = Field(default=50 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
 
 class ResolveRequest(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
@@ -185,3 +191,68 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
     if isinstance(duration, (int, float)) and 0 <= duration <= 259200:
         result["duration"] = int(duration)
     return result
+
+
+# Only TikTok's known media delivery domains are accepted by the binary proxy.
+TIKTOK_MEDIA_SUFFIXES = (
+    "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com",
+    "byteoversea.com", "ibytedtos.com", "muscdn.com",
+)
+
+def validate_tiktok_media_url(raw_url: str) -> str:
+    try:
+        parsed = urlsplit(raw_url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if parsed.scheme != "https" or not host or parsed.username or parsed.password:
+            raise ValueError("invalid_url")
+        if parsed.port not in (None, 443):
+            raise ValueError("invalid_port")
+        if not any(host == suffix or host.endswith("." + suffix) for suffix in TIKTOK_MEDIA_SUFFIXES):
+            raise ValueError("media_host_not_allowed")
+        require_public_dns(host)
+        return raw_url
+    except Exception:
+        raise HTTPException(status_code=400, detail="media URL is not an allowed public TikTok CDN URL") from None
+
+@app.post("/download")
+async def download_media(body: DownloadRequest, _: None = Depends(require_api_key)) -> Response:
+    """Fetch a bounded TikTok CDN object from the Resolver network for Worker-to-Telegram upload."""
+    current = validate_tiktok_media_url(body.url)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Referer": "https://www.tiktok.com/",
+        "Origin": "https://www.tiktok.com",
+        "Accept": "*/*",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=12.0), follow_redirects=False, trust_env=False) as client:
+            for hop in range(4):
+                async with client.stream("GET", current, headers=headers) as upstream:
+                    if upstream.status_code in (301, 302, 303, 307, 308):
+                        location = upstream.headers.get("location")
+                        if not location:
+                            raise HTTPException(status_code=502, detail="media redirect missing location")
+                        from urllib.parse import urljoin
+                        current = validate_tiktok_media_url(urljoin(current, location))
+                        continue
+                    if upstream.status_code != 200:
+                        raise HTTPException(status_code=502, detail=f"media source returned {upstream.status_code}")
+                    declared = int(upstream.headers.get("content-length", "0") or 0)
+                    if declared > body.max_bytes:
+                        raise HTTPException(status_code=413, detail="media exceeds configured size limit")
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in upstream.aiter_bytes(256 * 1024):
+                        total += len(chunk)
+                        if total > body.max_bytes:
+                            raise HTTPException(status_code=413, detail="media exceeds configured size limit")
+                        chunks.append(chunk)
+                    if not total:
+                        raise HTTPException(status_code=502, detail="empty media response")
+                    content_type = upstream.headers.get("content-type", "application/octet-stream").split(";")[0]
+                    return Response(content=b"".join(chunks), media_type=content_type, headers={"Cache-Control": "no-store", "Content-Length": str(total)})
+            raise HTTPException(status_code=502, detail="too many media redirects")
+    except HTTPException:
+        raise
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="media source request failed") from None
