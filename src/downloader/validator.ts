@@ -159,9 +159,18 @@ export async function fetchBounded(url: string, maxBytes: number, fetchImpl: typ
   for (let hop = 0; hop <= 3; hop++) {
     let res: Response;
     try {
+      const host = current.hostname.toLowerCase();
+      const isTikTokCdn = host === 'tiktok.com' || host.endsWith('.tiktok.com') || host.endsWith('.tiktokcdn.com') || host.includes('tiktokcdn-') || host.endsWith('.tiktokv.com') || host.endsWith('.byteoversea.com');
+      const headers: Record<string, string> = {
+        'User-Agent': isTikTokCdn
+          ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          : USER_AGENT,
+        Accept: '*/*',
+        ...(isTikTokCdn ? { Referer: 'https://www.tiktok.com/', Origin: 'https://www.tiktok.com' } : {}),
+      };
       res = await fetchImpl(current.href, {
         redirect: 'manual',
-        headers: { 'User-Agent': USER_AGENT },
+        headers,
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
