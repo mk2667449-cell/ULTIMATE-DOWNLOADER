@@ -169,6 +169,15 @@ export class DownloadsRepo {
     );
   }
 
+  /** Jobs parked after a temporary resolver failure; retry after a short cooldown. */
+  dueRetries(olderThan: number, limit = 20): Promise<DownloadRow[]> {
+    return this.db.all<DownloadRow>(
+      `SELECT * FROM downloads WHERE status = 'RECEIVED' AND attempts > 0 AND updated_at < ? ORDER BY id LIMIT ?`,
+      olderThan,
+      limit,
+    );
+  }
+
   stuckSending(olderThan: number, limit = 20): Promise<DownloadRow[]> {
     return this.db.all<DownloadRow>(
       `SELECT * FROM downloads WHERE status = 'SENDING' AND updated_at < ? ORDER BY id LIMIT ?`,

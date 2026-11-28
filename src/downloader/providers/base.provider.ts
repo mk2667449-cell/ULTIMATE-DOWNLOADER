@@ -48,6 +48,8 @@ export abstract class BaseProvider {
           throw new AppError('UNSUPPORTED_CONTENT', `resolver: ${raw.error}`);
         case 'no_media':
           throw new AppError('NO_MEDIA', `resolver: ${raw.error}`);
+        case 'resolver_error':
+          throw new AppError('RESOLVER_FAILED', `resolver temporary error: ${raw.error}`, { retryable: true });
         default:
           throw new AppError('RESOLVER_FAILED', `resolver error: ${raw.error}`);
       }

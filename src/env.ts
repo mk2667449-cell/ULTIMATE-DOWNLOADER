@@ -12,5 +12,7 @@ export interface Env {
   OWNER_ID: string;
   PROVIDER_API_URL?: string;
   PROVIDER_API_KEY?: string;
+  /** Resolver-side key name; preferred when both aliases are present. */
+  RESOLVER_API_KEY?: string;
   APP_VERSION?: string;
 }
