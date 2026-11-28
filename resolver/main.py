@@ -34,7 +34,7 @@ class DownloadRequest(BaseModel):
 
 class ResolveRequest(BaseModel):
     url: str = Field(min_length=8, max_length=2048)
-    platform: str = Field(min_length=2, max_length=20)
+    platform: str = Field(min_length=1, max_length=20)
 
 def require_api_key(authorization: str | None = Header(default=None)) -> None:
     if len(API_KEY) < 32:
