@@ -23,6 +23,7 @@ PLATFORM_HOSTS = {
     "tiktok": ("tiktok.com", "tiktokv.com"),
     "instagram": ("instagram.com",),
     "youtube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+    "x": ("x.com", "twitter.com"),
     "facebook": ("facebook.com", "fb.watch"),
 }
 
@@ -138,11 +139,35 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
         "format": "best[protocol^=http]/best",
     }
     try:
-        with yt_dlp.YoutubeDL(options) as ydl:
-            info = ydl.extract_info(url, download=False)
+        # YouTube increasingly challenges datacenter IPs on its default WEB client.
+        # Retry with public, non-account player clients before declaring the video gated.
+        client_attempts: list[dict[str, Any]] = [{}]
+        if platform == "youtube":
+            client_attempts.extend([
+                {"extractor_args": {"youtube": {"player_client": ["tv"]}}},
+                {"extractor_args": {"youtube": {"player_client": ["android_vr"]}}},
+            ])
+        info = None
+        last_download_error: Exception | None = None
+        for attempt_options in client_attempts:
+            try:
+                with yt_dlp.YoutubeDL({**options, **attempt_options}) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                if isinstance(info, dict):
+                    break
+            except yt_dlp.utils.DownloadError as exc:
+                last_download_error = exc
+                # Only continue client fallback for YouTube access challenges.
+                message = str(exc).lower()
+                if platform != "youtube" or not any(
+                    marker in message for marker in ("not a bot", "sign in", "confirm you're")
+                ):
+                    raise
+        if not isinstance(info, dict) and last_download_error is not None:
+            raise last_download_error
     except yt_dlp.utils.DownloadError as exc:
         message = str(exc).lower()
-        if any(word in message for word in ("private", "login", "sign in", "authentication", "cookies")):
+        if any(word in message for word in ("private", "login", "sign in", "authentication", "cookies", "not a bot")):
             error = "login_required"
         elif any(word in message for word in ("removed", "not available", "unavailable", "deleted", "does not exist")):
             error = "unavailable"
