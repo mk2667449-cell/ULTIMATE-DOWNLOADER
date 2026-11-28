@@ -387,6 +387,12 @@ export class DownloadService {
         retried++;
       }
     }
+    // Jobs parked after a transient resolver failure are retried after a 15-second cooldown.
+    for (const job of await this.app.downloads.dueRetries(now - 15)) {
+      await this.app.downloads.patch(job.id, now, {});
+      this.app.enqueueDownload({ type: 'analyze', downloadId: job.id });
+      retried++;
+    }
     for (const job of await this.app.downloads.stuckSending(now - 300)) {
       await this.fail(job, new AppError('INTERRUPTED', 'sending stalled'));
       failed++;
