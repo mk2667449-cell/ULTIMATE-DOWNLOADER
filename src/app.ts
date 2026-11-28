@@ -58,6 +58,7 @@ export class App {
   readonly logger: Logger;
   readonly settings: SettingsService;
   readonly engine: DownloadEngine;
+  readonly resolver: Resolver;
 
   readonly users: UsersRepo;
   readonly admins: AdminsRepo;
@@ -107,11 +108,10 @@ export class App {
     this.settings = new SettingsService(new SettingsRepo(this.db), this.now);
     this.tg = overrides.tg ?? new TelegramClient(env.TELEGRAM_BOT_TOKEN, this.fetchImpl);
 
-    const resolver: Resolver =
-      overrides.resolver ?? new HttpResolver({ baseUrl: env.PROVIDER_API_URL, apiKey: env.PROVIDER_API_KEY, fetchImpl: this.fetchImpl });
+    this.resolver = overrides.resolver ?? new HttpResolver({ baseUrl: env.PROVIDER_API_URL, apiKey: env.PROVIDER_API_KEY, fetchImpl: this.fetchImpl });
     this.engine = new DownloadEngine({
       registry: createDefaultRegistry(),
-      resolver,
+      resolver: this.resolver,
       fetchImpl: this.fetchImpl,
       cache: this.cache,
       now: this.now,

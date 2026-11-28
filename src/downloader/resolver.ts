@@ -108,6 +108,53 @@ export class HttpResolver implements Resolver {
     return { configured: true, host, healthStatus, healthMs, authStatus, authMs, authError, error };
   }
 
+  async downloadMedia(url: string, maxBytes: number): Promise<Blob> {
+    if (!this.configured) throw new AppError('RESOLVER_NOT_CONFIGURED', 'resolver is not configured');
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 100 * 1024 * 1024) {
+      throw new AppError('FILE_TOO_LARGE', 'invalid media size limit');
+    }
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}/download`, {
+        method: 'POST',
+        headers: this.headers(true),
+        body: JSON.stringify({ url, max_bytes: maxBytes }),
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+      });
+    } catch (e) {
+      throw new AppError('SEND_FAILED', 'resolver media proxy request failed', { cause: e, retryable: true });
+    }
+    if (res.status === 413) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new AppError('FILE_TOO_LARGE', 'media exceeds configured size limit');
+    }
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new AppError('SEND_FAILED', `resolver media proxy status ${res.status}`, { retryable: res.status >= 500 });
+    }
+    const declared = Number(res.headers.get('content-length') ?? 0);
+    if (declared > maxBytes) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new AppError('FILE_TOO_LARGE', 'resolver media response exceeds limit');
+    }
+    const reader = res.body?.getReader();
+    if (!reader) throw new AppError('SEND_FAILED', 'resolver returned an empty media response');
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new AppError('FILE_TOO_LARGE', 'resolver media response exceeded limit');
+      }
+      chunks.push(value);
+    }
+    if (!total) throw new AppError('SEND_FAILED', 'resolver returned an empty media response');
+    return new Blob(chunks as BlobPart[], { type: res.headers.get('content-type') ?? 'application/octet-stream' });
+  }
+
   async resolve(url: string, platform: PlatformId): Promise<RawResolverResult> {
     if (!this.configured) throw new AppError('RESOLVER_NOT_CONFIGURED', 'PROVIDER_API_URL is missing or not https');
     for (let attempt = 0; ; attempt++) {
