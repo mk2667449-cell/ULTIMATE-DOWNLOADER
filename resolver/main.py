@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import glob
 import hmac
 import httpx
 import ipaddress
 import os
 import socket
+import tempfile
 from typing import Any
 from urllib.parse import urlsplit
 
 import yt_dlp
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Ultimate Downloader Resolver", version="1.0.3")
@@ -24,7 +27,8 @@ PLATFORM_HOSTS = {
 }
 
 class DownloadRequest(BaseModel):
-    url: str = Field(min_length=12, max_length=8192)
+    source_url: str = Field(min_length=12, max_length=2048)
+    format_id: str = Field(min_length=1, max_length=64)
     max_bytes: int = Field(default=50 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
 
 class ResolveRequest(BaseModel):
@@ -193,66 +197,67 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
     return result
 
 
-# Only TikTok's known media delivery domains are accepted by the binary proxy.
-TIKTOK_MEDIA_SUFFIXES = (
-    "tiktok.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com",
-    "byteoversea.com", "ibytedtos.com", "muscdn.com",
-)
-
-def validate_tiktok_media_url(raw_url: str) -> str:
-    try:
-        parsed = urlsplit(raw_url)
-        host = (parsed.hostname or "").lower().rstrip(".")
-        if parsed.scheme != "https" or not host or parsed.username or parsed.password:
-            raise ValueError("invalid_url")
-        if parsed.port not in (None, 443):
-            raise ValueError("invalid_port")
-        if not any(host == suffix or host.endswith("." + suffix) for suffix in TIKTOK_MEDIA_SUFFIXES):
-            raise ValueError("media_host_not_allowed")
-        require_public_dns(host)
-        return raw_url
-    except Exception:
-        raise HTTPException(status_code=400, detail="media URL is not an allowed public TikTok CDN URL") from None
+def _download_tiktok_with_ytdlp(source_url: str, format_id: str, max_bytes: int) -> tuple[bytes, str]:
+    """Re-extract the page and download the selected format with yt-dlp's extractor headers."""
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "cachedir": False,
+        "socket_timeout": 30,
+        "retries": 2,
+        "fragment_retries": 2,
+        "extractor_retries": 2,
+        "format": format_id,
+        "max_filesize": max_bytes,
+        "outtmpl": os.path.join(tempfile.gettempdir(), "unused"),
+    }
+    with tempfile.TemporaryDirectory(prefix="ultimate-tiktok-") as directory:
+        options["outtmpl"] = os.path.join(directory, "media.%(ext)s")
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                info = ydl.extract_info(source_url, download=True)
+                if not isinstance(info, dict):
+                    raise ValueError("no_media")
+                candidates = glob.glob(os.path.join(directory, "media.*"))
+                if not candidates:
+                    requested = info.get("requested_downloads") or []
+                    filepath = requested[0].get("filepath") if requested and isinstance(requested[0], dict) else None
+                    if isinstance(filepath, str) and os.path.isfile(filepath):
+                        candidates = [filepath]
+                if len(candidates) != 1:
+                    raise ValueError("download_output_missing")
+                path = candidates[0]
+                size = os.path.getsize(path)
+                if size <= 0:
+                    raise ValueError("empty_media")
+                if size > max_bytes:
+                    raise HTTPException(status_code=413, detail="media exceeds configured size limit")
+                with open(path, "rb") as media_file:
+                    payload = media_file.read(max_bytes + 1)
+                if len(payload) > max_bytes:
+                    raise HTTPException(status_code=413, detail="media exceeds configured size limit")
+                ext = os.path.splitext(path)[1].lower()
+                content_type = "video/mp4" if ext in {".mp4", ".m4v"} else "video/webm" if ext == ".webm" else "application/octet-stream"
+                return payload, content_type
+        except HTTPException:
+            raise
+        except Exception as exc:
+            # Keep diagnostics useful without returning signed URLs, query strings, or secrets.
+            reason = type(exc).__name__
+            raise HTTPException(status_code=502, detail=f"yt-dlp media download failed ({reason})") from None
 
 @app.post("/download")
 async def download_media(body: DownloadRequest, _: None = Depends(require_api_key)) -> Response:
-    """Fetch a bounded TikTok CDN object from the Resolver network for Worker-to-Telegram upload."""
-    current = validate_tiktok_media_url(body.url)
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Referer": "https://www.tiktok.com/",
-        "Origin": "https://www.tiktok.com",
-        "Accept": "*/*",
-    }
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=12.0), follow_redirects=False, trust_env=False) as client:
-            for hop in range(4):
-                async with client.stream("GET", current, headers=headers) as upstream:
-                    if upstream.status_code in (301, 302, 303, 307, 308):
-                        location = upstream.headers.get("location")
-                        if not location:
-                            raise HTTPException(status_code=502, detail="media redirect missing location")
-                        from urllib.parse import urljoin
-                        current = validate_tiktok_media_url(urljoin(current, location))
-                        continue
-                    if upstream.status_code != 200:
-                        raise HTTPException(status_code=502, detail=f"media source returned {upstream.status_code}")
-                    declared = int(upstream.headers.get("content-length", "0") or 0)
-                    if declared > body.max_bytes:
-                        raise HTTPException(status_code=413, detail="media exceeds configured size limit")
-                    chunks: list[bytes] = []
-                    total = 0
-                    async for chunk in upstream.aiter_bytes(256 * 1024):
-                        total += len(chunk)
-                        if total > body.max_bytes:
-                            raise HTTPException(status_code=413, detail="media exceeds configured size limit")
-                        chunks.append(chunk)
-                    if not total:
-                        raise HTTPException(status_code=502, detail="empty media response")
-                    content_type = upstream.headers.get("content-type", "application/octet-stream").split(";")[0]
-                    return Response(content=b"".join(chunks), media_type=content_type, headers={"Cache-Control": "no-store", "Content-Length": str(total)})
-            raise HTTPException(status_code=502, detail="too many media redirects")
-    except HTTPException:
-        raise
-    except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail="media source request failed") from None
+    """Download a TikTok video using yt-dlp's extractor context, then return bounded bytes."""
+    source_url = validate_target(body.source_url, "tiktok")
+    if not body.format_id or not all(ch.isalnum() or ch in "_.-" for ch in body.format_id) or len(body.format_id) > 64:
+        raise HTTPException(status_code=400, detail="invalid format id")
+    payload, content_type = await run_in_threadpool(
+        _download_tiktok_with_ytdlp, source_url, body.format_id, body.max_bytes
+    )
+    return Response(
+        content=payload,
+        media_type=content_type,
+        headers={"Cache-Control": "no-store", "Content-Length": str(len(payload))},
+    )
