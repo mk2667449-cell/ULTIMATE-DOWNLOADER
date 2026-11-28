@@ -105,6 +105,12 @@ def _safe_format(fmt: dict[str, Any], index: int) -> dict[str, Any] | None:
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "ultimate-downloader-resolver"}
 
+@app.get("/auth-check")
+def auth_check(_: None = Depends(require_api_key)) -> dict[str, bool | str]:
+    """Confirms the caller's API key without running a media extraction."""
+    return {"status": "ok", "authenticated": True}
+
+
 @app.post("/resolve")
 def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[str, Any]:
     platform = body.platform.strip().lower()
