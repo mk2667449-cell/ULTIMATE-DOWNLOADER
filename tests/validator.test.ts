@@ -115,6 +115,19 @@ describe('bounded downloads', () => {
     const blob = await fetchBounded('https://cdn.example.com/a.mp4', 5000, f);
     assert.equal(blob.size, 1000);
   });
+  it('uses browser headers and TikTok referer for TikTok CDN media', async () => {
+    let seen: HeadersInit | undefined;
+    const f: typeof fetch = async (_input, init) => {
+      seen = init?.headers;
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'video/mp4' } });
+    };
+    const blob = await fetchBounded('https://v16-webapp-prime.tiktok.com/video/test.mp4', 5000, f);
+    const headers = new Headers(seen);
+    assert.equal(headers.get('referer'), 'https://www.tiktok.com/');
+    assert.equal(headers.get('origin'), 'https://www.tiktok.com');
+    assert.match(headers.get('user-agent') ?? '', /Chrome\\/131/);
+    assert.equal(blob.size, 3);
+  });
   it('rejects when content-length exceeds the limit', async () => {
     const f: typeof fetch = async () => new Response(new Uint8Array(10), { headers: { 'content-length': '99999' } });
     await assert.rejects(fetchBounded('https://cdn.example.com/a.mp4', 5000, f), (e: unknown) => e instanceof AppError && e.code === 'FILE_TOO_LARGE');
