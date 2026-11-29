@@ -24,37 +24,14 @@ export interface PreparedLink {
   detection: Detection;
 }
 
-/**
- * The download engine is independent of Telegram: link in, MediaInfo out.
- * Steps: validate+detect -> (expand short link) -> platform enabled? -> cache -> resolve.
- */
 export class DownloadEngine {
   private readonly o: EngineOptions;
-
-  constructor(options: EngineOptions) {
-    this.o = options;
-  }
-
-  get registry(): ProviderRegistry {
-    return this.o.registry;
-  }
-
-  get resolverConfigured(): boolean {
-    return this.o.resolver.configured;
-  }
-
-  /** Best-effort wake-up of a sleeping resolver host. */
-  async wakeResolver(): Promise<void> {
-    await this.o.resolver.wake?.();
-  }
-
-  async diagnoseResolver(): Promise<ResolverDiagnosis | null> {
-    return (await this.o.resolver.diagnose?.()) ?? null;
-  }
-
-  detect(rawUrl: string): Detection {
-    return detect(this.o.registry, rawUrl);
-  }
+  constructor(options: EngineOptions) { this.o = options; }
+  get registry(): ProviderRegistry { return this.o.registry; }
+  get resolverConfigured(): boolean { return this.o.resolver.configured; }
+  async wakeResolver(): Promise<void> { await this.o.resolver.wake?.(); }
+  async diagnoseResolver(): Promise<ResolverDiagnosis | null> { return (await this.o.resolver.diagnose?.()) ?? null; }
+  detect(rawUrl: string): Detection { return detect(this.o.registry, rawUrl); }
 
   async prepare(rawUrl: string): Promise<PreparedLink> {
     let detection = this.detect(rawUrl);
@@ -66,10 +43,15 @@ export class DownloadEngine {
         },
       });
       const again = detect(this.o.registry, expanded.href);
-      if (again.provider.id !== detection.provider.id || again.parsed.needsExpansion) {
-        throw new AppError('UNSUPPORTED_CONTENT', 'short link did not resolve to a supported content link');
+      // Some TikTok short URLs return an HTML page without an HTTP redirect (or a
+      // redirect chain that remains short). yt-dlp/resolvers can handle the short
+      // URL directly, so preserve it instead of rejecting a valid TikTok share.
+      if (again.provider.id === detection.provider.id && !again.parsed.needsExpansion) detection = again;
+      else if (expanded.href !== detection.url.href) {
+        if (again.provider.id !== detection.provider.id) throw new AppError('UNSUPPORTED_CONTENT', 'short link redirected to a different platform');
+        // Only accept a successfully expanded link; if it remains a short link,
+        // keep the original detection and pass it through to the resolver.
       }
-      detection = again;
     }
     const provider = detection.provider;
     if (!(await this.o.isPlatformEnabled(provider.id))) throw new AppError('PLATFORM_DISABLED', `${provider.id} disabled`);
@@ -81,18 +63,11 @@ export class DownloadEngine {
     const key = `meta:${await sha256Hex(detection.parsed.canonicalUrl)}`;
     const now = this.o.now();
     const cached = await this.o.cache.get(key, now);
-    if (cached) {
-      try {
-        return { info: JSON.parse(cached) as MediaInfo, fromCache: true };
-      } catch {
-        // corrupted cache entry: fall through and re-resolve
-      }
-    }
+    if (cached) { try { return { info: JSON.parse(cached) as MediaInfo, fromCache: true }; } catch {} }
     const info = await provider.resolve(detection.parsed, this.o.resolver);
     await this.o.cache.put(key, JSON.stringify(info), now + (this.o.cacheTtlSec ?? 600));
     return { info, fromCache: false };
   }
-
   async analyze(rawUrl: string): Promise<{ provider: BaseProvider; info: MediaInfo; fromCache: boolean }> {
     const prepared = await this.prepare(rawUrl);
     const { info, fromCache } = await this.resolve(prepared);
