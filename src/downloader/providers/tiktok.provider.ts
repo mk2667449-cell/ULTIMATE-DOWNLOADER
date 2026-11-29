@@ -12,7 +12,7 @@ export class TikTokProvider extends BaseProvider {
   parse(url: URL): ParsedLink | null {
     const host = url.hostname.toLowerCase();
     const seg = segments(url);
-    if (this.shortHosts.includes(host)) {
+    if (this.shortHosts.some((shortHost) => host === shortHost || host.endsWith(`.${shortHost}`))) {
       const code = seg[0];
       return code && /^[\w-]{5,20}$/.test(code) ? this.link(`https://${host}/${code}/`, code, 'video', true) : null;
     }

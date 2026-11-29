@@ -22,6 +22,8 @@ describe('platform detection and canonicalisation', () => {
     // [input, platform, canonical, needsExpansion]
     ['https://www.tiktok.com/@some.user/video/7234567890123456789?is_from_webapp=1&sender_device=pc', 'tiktok', 'https://www.tiktok.com/@some.user/video/7234567890123456789'],
     ['https://vm.tiktok.com/ZMabc123/', 'tiktok', 'https://vm.tiktok.com/ZMabc123/', true],
+    ['https://www.vm.tiktok.com/ZMabc123/', 'tiktok', 'https://www.vm.tiktok.com/ZMabc123/', true],
+    ['https://www.vt.tiktok.com/ZMabc123/', 'tiktok', 'https://www.vt.tiktok.com/ZMabc123/', true],
     ['https://www.tiktok.com/@u/photo/7234567890123456789', 'tiktok', 'https://www.tiktok.com/@u/photo/7234567890123456789'],
     ['https://www.instagram.com/reel/Cabc123XYZ/?igsh=abc', 'instagram', 'https://www.instagram.com/reel/Cabc123XYZ/'],
     ['https://www.instagram.com/p/Cabc123XYZ/', 'instagram', 'https://www.instagram.com/p/Cabc123XYZ/'],
