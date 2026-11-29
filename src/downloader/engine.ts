@@ -63,7 +63,7 @@ export class DownloadEngine {
     const key = `meta:${await sha256Hex(detection.parsed.canonicalUrl)}`;
     const now = this.o.now();
     const cached = await this.o.cache.get(key, now);
-    if (cached) { try { return { info: JSON.parse(cached) as MediaInfo, fromCache: true }; } catch {} }
+    if (cached) { try { return { info: JSON.parse(cached) as MediaInfo, fromCache: true }; } catch { /* Ignore malformed cache and resolve fresh. */ } }
     const info = await provider.resolve(detection.parsed, this.o.resolver);
     await this.o.cache.put(key, JSON.stringify(info), now + (this.o.cacheTtlSec ?? 600));
     return { info, fromCache: false };
