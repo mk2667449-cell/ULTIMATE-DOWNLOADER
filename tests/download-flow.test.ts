@@ -524,13 +524,26 @@ describe('recovery of interrupted jobs (nothing is lost on restart)', () => {
     assert.ok(h.tg.lastText(ALICE).includes('توقفت المعالجة'));
   });
 
-  it('fails sends that never finished', async () => {
+  it('recovers an interrupted X send sooner without changing the generic send timeout', async () => {
     const h = await createHarness();
-    await h.say(ALICE, LINK);
-    await h.app().db.run("UPDATE downloads SET status = 'SENDING'");
-    h.advance(400);
+    await h.say(ALICE, 'https://x.com/laurahernan276/status/2127763718444548385/video/1');
+    await h.app().db.run("UPDATE downloads SET status = 'SENDING', platform = 'x'");
+    h.advance(220);
     const a = h.app();
     assert.equal((await a.download.recoverStuck()).failed, 1);
+    assert.equal((await lastJob(h))?.['status'], 'FAILED');
+  });
+
+  it('keeps the existing five-minute recovery window for non-X sends', async () => {
+    const h = await createHarness();
+    await h.say(ALICE, LINK);
+    await h.app().db.run("UPDATE downloads SET status = 'SENDING', platform = 'tiktok'");
+    h.advance(220);
+    const a = h.app();
+    assert.equal((await a.download.recoverStuck()).failed, 0);
+    h.advance(100);
+    const b = h.app();
+    assert.equal((await b.download.recoverStuck()).failed, 1);
     assert.equal((await lastJob(h))?.['status'], 'FAILED');
   });
 
