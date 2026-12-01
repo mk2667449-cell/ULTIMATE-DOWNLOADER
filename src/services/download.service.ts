@@ -321,7 +321,12 @@ export class DownloadService {
     const send = (media: MediaInput): Promise<unknown> =>
       kind === 'video' ? this.app.tg.sendVideo(chatId, media, opts) : this.app.tg.sendAudio(chatId, media, opts);
 
-    if (size === undefined || size <= TELEGRAM_URL_SEND_LIMIT) {
+    // X media URLs can expose transport playlists/fragment streams that Telegram may accept
+    // as a file but cannot play. Always fetch X video through yt-dlp before uploading it.
+    const useResolverProxy = kind === 'video' && Boolean(this.app.resolver.downloadMedia) &&
+      (info.platform === 'tiktok' || info.platform === 'x');
+    const mustProxyX = kind === 'video' && info.platform === 'x' && Boolean(this.app.resolver.downloadMedia);
+    if (!mustProxyX && (size === undefined || size <= TELEGRAM_URL_SEND_LIMIT)) {
       try {
         await send(fmt.url);
         return size;
@@ -330,8 +335,8 @@ export class DownloadService {
         // otherwise fall through to the upload path
       }
     }
-    const blob = kind === 'video' && info.platform === 'tiktok' && this.app.resolver.downloadMedia
-      ? await this.app.resolver.downloadMedia(info.canonicalUrl, fmt.id, max)
+    const blob = useResolverProxy
+      ? await this.app.resolver.downloadMedia!(info.canonicalUrl, fmt.id, max)
       : await fetchBounded(fmt.url, max, this.app.fetchImpl);
     try {
       await send({ data: blob, filename: safeFileName(info, fmt) });
