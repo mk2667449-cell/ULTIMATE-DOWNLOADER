@@ -6,6 +6,7 @@ import httpx
 import ipaddress
 import os
 import socket
+import subprocess
 import tempfile
 from typing import Any
 from urllib.parse import urlsplit
@@ -259,6 +260,30 @@ def _download_media_with_ytdlp(source_url: str, platform: str, format_id: str, m
                 if len(candidates) != 1:
                     raise ValueError("download_output_missing")
                 path = candidates[0]
+                # X may expose modern/fragmented codecs that Telegram's Android players
+                # cannot decode reliably. Re-encode X only to baseline H.264/AAC MP4.
+                # TikTok keeps its existing remux/download behavior untouched.
+                if platform == "x":
+                    normalized_path = os.path.join(directory, "playable.mp4")
+                    subprocess.run(
+                        [
+                            imageio_ffmpeg.get_ffmpeg_exe(),
+                            "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                            "-i", path,
+                            "-map", "0:v:0", "-map", "0:a?",
+                            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                            "-movflags", "+faststart", normalized_path,
+                        ],
+                        check=True,
+                        timeout=120,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE,
+                    )
+                    if not os.path.isfile(normalized_path):
+                        raise ValueError("x_normalized_output_missing")
+                    path = normalized_path
                 size = os.path.getsize(path)
                 if size <= 0:
                     raise ValueError("empty_media")
@@ -273,6 +298,8 @@ def _download_media_with_ytdlp(source_url: str, platform: str, format_id: str, m
                 return payload, content_type
         except HTTPException:
             raise
+        except subprocess.TimeoutExpired:
+            raise HTTPException(status_code=504, detail="X video normalization timed out") from None
         except Exception as exc:
             # Keep diagnostics useful without returning signed URLs, query strings, or secrets.
             reason = type(exc).__name__
