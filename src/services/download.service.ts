@@ -361,9 +361,24 @@ export class DownloadService {
       blob = await fetchBounded(fmt.url, max, this.app.fetchImpl);
     }
     const uploadFormat = info.platform === 'x' && kind === 'video' ? { ...fmt, ext: 'mp4' } : fmt;
+    const uploadStarted = Date.now();
+    if (info.platform === 'x') {
+      await this.app.logger.info('download.x.telegram_upload_started', { formatId: fmt.id, bytes: blob.size });
+    }
     try {
       await send({ data: blob, filename: safeFileName(info, uploadFormat) });
+      if (info.platform === 'x') {
+        await this.app.logger.info('download.x.telegram_upload_completed', {
+          formatId: fmt.id, bytes: blob.size, durationMs: Date.now() - uploadStarted,
+        });
+      }
     } catch (e) {
+      if (info.platform === 'x') {
+        await this.app.logger.error('download.x.telegram_upload_failed', {
+          formatId: fmt.id, durationMs: Date.now() - uploadStarted,
+          error: e instanceof Error ? e.name : 'unknown',
+        });
+      }
       throw new AppError('SEND_FAILED', e instanceof Error ? e.message : 'upload failed', { cause: e });
     }
     return blob.size;
