@@ -47,7 +47,7 @@ export type RawResolverResult = ResolverSuccess | ResolverFailure;
 export interface Resolver {
   readonly configured: boolean;
   resolve(url: string, platform: PlatformId): Promise<RawResolverResult>;
-  /** Fetches a bounded TikTok CDN object through the resolver network. */
+  /** Fetches and normalizes a bounded TikTok/X video through the resolver network. */
   downloadMedia?(sourceUrl: string, formatId: string, maxBytes: number): Promise<Blob>;
   /** Wakes a sleeping resolver host (best effort). */
   wake?(): Promise<void>;
