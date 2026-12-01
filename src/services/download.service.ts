@@ -313,6 +313,15 @@ export class DownloadService {
     const size = fmt.sizeBytes;
     if (size !== undefined && size > max) throw new AppError('FILE_TOO_LARGE', `size ${size} > ${max}`);
 
+    const opts = {
+      caption,
+      parseMode: 'HTML' as const,
+      ...(info.durationSec !== undefined ? { duration: Math.round(info.durationSec) } : {}),
+      ...(kind === 'audio' && info.title ? { title: info.title.slice(0, 60) } : {}),
+    };
+    const send = (media: MediaInput): Promise<unknown> =>
+      kind === 'video' ? this.app.tg.sendVideo(chatId, media, opts) : this.app.tg.sendAudio(chatId, media, opts);
+
     // X CDN format URLs can point to segmented/fragmented streams. Always let yt-dlp
     // re-fetch the selected format and package it as a playable MP4 before Telegram upload.
     // This branch is intentionally X-only; TikTok and the other platforms keep their paths.
@@ -326,15 +335,6 @@ export class DownloadService {
       }
       return blob.size;
     }
-    const opts = {
-      caption,
-      parseMode: 'HTML' as const,
-      ...(info.durationSec !== undefined ? { duration: Math.round(info.durationSec) } : {}),
-      ...(kind === 'audio' && info.title ? { title: info.title.slice(0, 60) } : {}),
-    };
-    const send = (media: MediaInput): Promise<unknown> =>
-      kind === 'video' ? this.app.tg.sendVideo(chatId, media, opts) : this.app.tg.sendAudio(chatId, media, opts);
-
     if (size === undefined || size <= TELEGRAM_URL_SEND_LIMIT) {
       try {
         await send(fmt.url);
