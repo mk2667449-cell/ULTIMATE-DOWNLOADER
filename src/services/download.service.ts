@@ -335,9 +335,31 @@ export class DownloadService {
         // otherwise fall through to the upload path
       }
     }
-    const blob = useResolverProxy
-      ? await this.app.resolver.downloadMedia!(info.canonicalUrl, fmt.id, max, info.platform)
-      : await fetchBounded(fmt.url, max, this.app.fetchImpl);
+    let blob: Blob;
+    if (useResolverProxy) {
+      const proxyStarted = Date.now();
+      if (info.platform === 'x') {
+        await this.app.logger.info('download.x.proxy_started', { formatId: fmt.id });
+      }
+      try {
+        blob = await this.app.resolver.downloadMedia!(info.canonicalUrl, fmt.id, max, info.platform);
+        if (info.platform === 'x') {
+          await this.app.logger.info('download.x.proxy_completed', {
+            formatId: fmt.id, bytes: blob.size, durationMs: Date.now() - proxyStarted,
+          });
+        }
+      } catch (error) {
+        if (info.platform === 'x') {
+          await this.app.logger.error('download.x.proxy_failed', {
+            formatId: fmt.id, durationMs: Date.now() - proxyStarted,
+            error: error instanceof Error ? error.name : 'unknown',
+          });
+        }
+        throw error;
+      }
+    } else {
+      blob = await fetchBounded(fmt.url, max, this.app.fetchImpl);
+    }
     const uploadFormat = info.platform === 'x' && kind === 'video' ? { ...fmt, ext: 'mp4' } : fmt;
     try {
       await send({ data: blob, filename: safeFileName(info, uploadFormat) });
@@ -401,7 +423,14 @@ export class DownloadService {
       this.app.enqueueDownload({ type: 'analyze', downloadId: job.id });
       retried++;
     }
-    for (const job of await this.app.downloads.stuckSending(now - 300)) {
+    // X video normalization can take longer than direct uploads, but a dead Worker
+    // must not leave its dedupe lock active for the full five-minute generic window.
+    // The X request itself has a 180-second hard timeout; recover interrupted X sends at 210s.
+    for (const job of (await this.app.downloads.stuckSending(now - 210)).filter((item) => item.platform === 'x')) {
+      await this.fail(job, new AppError('INTERRUPTED', 'X sending stalled'));
+      failed++;
+    }
+    for (const job of (await this.app.downloads.stuckSending(now - 300)).filter((item) => item.platform !== 'x')) {
       await this.fail(job, new AppError('INTERRUPTED', 'sending stalled'));
       failed++;
     }
