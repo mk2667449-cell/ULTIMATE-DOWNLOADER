@@ -261,11 +261,11 @@ export class DownloadService {
       if (selection.kind === 'video') {
         const fmt = pickVideo(info, selection.height);
         if (!fmt) throw new AppError('NO_MEDIA');
-        bytes = await this.sendOne(job.chat_id, 'video', fmt, info, caption);
+        bytes = await this.sendOne(job.chat_id, 'video', fmt, info, caption, job.id);
       } else if (selection.kind === 'audio') {
         const fmt = pickAudio(info);
         if (!fmt) throw new AppError('NO_MEDIA');
-        bytes = await this.sendOne(job.chat_id, 'audio', fmt, info, caption);
+        bytes = await this.sendOne(job.chat_id, 'audio', fmt, info, caption, job.id);
       } else {
         bytes = await this.sendImages(job.chat_id, pickImages(info), caption);
       }
@@ -308,7 +308,7 @@ export class DownloadService {
    * Sends a video/audio file. Telegram fetches URLs itself up to 20 MB; if that fails or the file is
    * bigger, the Worker downloads it (bounded by max_file_mb) and uploads it.
    */
-  private async sendOne(chatId: number, kind: 'video' | 'audio', fmt: MediaFormat, info: MediaInfo, caption: string): Promise<number | undefined> {
+  private async sendOne(chatId: number, kind: 'video' | 'audio', fmt: MediaFormat, info: MediaInfo, caption: string, jobId?: number): Promise<number | undefined> {
     const max = (await this.app.settings.getInt('max_file_mb')) * MB;
     const size = fmt.sizeBytes;
     if (size !== undefined && size > max) throw new AppError('FILE_TOO_LARGE', `size ${size} > ${max}`);
@@ -335,13 +335,25 @@ export class DownloadService {
         // otherwise fall through to the upload path
       }
     }
+    const isXVideo = kind === 'video' && info.platform === 'x';
+    const stageLog = async (event: string, details: Record<string, unknown> = {}): Promise<void> => {
+      if (!isXVideo || jobId === undefined) return;
+      await this.app.logger.info(event, { downloadId: jobId, platform: 'x', formatId: fmt.id, ...details }).catch(() => undefined);
+    };
+    const proxyStarted = Date.now();
+    await stageLog('download.x.resolver_started');
     const blob = useResolverProxy
       ? await this.app.resolver.downloadMedia!(info.canonicalUrl, fmt.id, max, info.platform)
       : await fetchBounded(fmt.url, max, this.app.fetchImpl);
-    const uploadFormat = info.platform === 'x' && kind === 'video' ? { ...fmt, ext: 'mp4' } : fmt;
+    await stageLog('download.x.resolver_completed', { bytes: blob.size, durationMs: Date.now() - proxyStarted });
+    const uploadFormat = isXVideo ? { ...fmt, ext: 'mp4' } : fmt;
+    const uploadStarted = Date.now();
+    await stageLog('download.x.telegram_upload_started', { bytes: blob.size });
     try {
       await send({ data: blob, filename: safeFileName(info, uploadFormat) });
+      await stageLog('download.x.telegram_upload_completed', { durationMs: Date.now() - uploadStarted });
     } catch (e) {
+      await stageLog('download.x.telegram_upload_failed', { durationMs: Date.now() - uploadStarted, error: e instanceof Error ? e.name : 'unknown' });
       throw new AppError('SEND_FAILED', e instanceof Error ? e.message : 'upload failed', { cause: e });
     }
     return blob.size;
@@ -401,7 +413,15 @@ export class DownloadService {
       this.app.enqueueDownload({ type: 'analyze', downloadId: job.id });
       retried++;
     }
+    // X has an external transcode step; release abandoned X sends sooner so a failed
+    // resolver/Telegram request cannot hold the dedupe lock for five minutes.
+    for (const job of await this.app.downloads.stuckSendingForPlatform('x', now - 180)) {
+      await this.fail(job, new AppError('INTERRUPTED', 'X sending stalled'));
+      failed++;
+    }
+    // Preserve the existing five-minute recovery window for TikTok, Instagram, Facebook and others.
     for (const job of await this.app.downloads.stuckSending(now - 300)) {
+      if (job.platform === 'x') continue;
       await this.fail(job, new AppError('INTERRUPTED', 'sending stalled'));
       failed++;
     }

@@ -186,6 +186,16 @@ export class DownloadsRepo {
     );
   }
 
+  /** X uploads use an external transcode + Telegram upload; recover only X sooner than other platforms. */
+  stuckSendingForPlatform(platform: string, olderThan: number, limit = 20): Promise<DownloadRow[]> {
+    return this.db.all<DownloadRow>(
+      `SELECT * FROM downloads WHERE status = 'SENDING' AND platform = ? AND updated_at < ? ORDER BY id LIMIT ?`,
+      platform,
+      olderThan,
+      limit,
+    );
+  }
+
   /** Marks READY jobs as EXPIRED once their TTL has passed (their card buttons stop working). */
   async expireOld(now: number): Promise<number> {
     const r = await this.db.run(

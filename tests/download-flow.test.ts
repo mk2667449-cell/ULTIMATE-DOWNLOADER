@@ -534,6 +534,24 @@ describe('recovery of interrupted jobs (nothing is lost on restart)', () => {
     assert.equal((await lastJob(h))?.['status'], 'FAILED');
   });
 
+  it('recovers stalled X sends after three minutes without shortening other platforms’ recovery window', async () => {
+    const h = await createHarness();
+    await h.say(ALICE, 'https://x.com/laurahernan276/status/2127763718444548385/video/1');
+    const xId = (await lastJob(h))?.['id'] as number;
+    await h.app().db.run("UPDATE downloads SET status = 'SENDING', updated_at = updated_at - 181 WHERE id = ?", xId);
+
+    await h.say(BOB, LINK);
+    const otherId = (await h.app().db.first<{ id: number }>("SELECT id FROM downloads WHERE platform = 'tiktok' ORDER BY id DESC LIMIT 1"))?.id;
+    assert.ok(otherId);
+    await h.app().db.run("UPDATE downloads SET status = 'SENDING', updated_at = updated_at - 181 WHERE id = ?", otherId);
+
+    const app = h.app();
+    const recovered = await app.download.recoverStuck();
+    assert.equal(recovered.failed, 1);
+    assert.equal((await h.app().downloads.get(xId))?.status, 'FAILED');
+    assert.equal((await h.app().downloads.get(otherId))?.status, 'SENDING');
+  });
+
   it('never runs the same analysis twice concurrently (atomic claim)', async () => {
     const h = await createHarness();
     await h.say(ALICE, '/start');
