@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import glob
 import hmac
+import contextlib
 import httpx
 import ipaddress
 import os
@@ -72,6 +73,27 @@ def validate_target(raw_url: str, platform: str) -> str:
         return raw_url
     except Exception:
         raise HTTPException(status_code=400, detail="URL does not match a public supported platform") from None
+
+@contextlib.contextmanager
+def x_cookie_file(platform: str):
+    """Optionally provide an owner-supplied Netscape cookie jar for age-gated X posts."""
+    raw = os.getenv("X_COOKIES", "").strip() if platform == "x" else ""
+    if not raw:
+        yield None
+        return
+    path = ""
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="ultimate-x-cookies-", suffix=".txt", delete=False) as cookie_file:
+            cookie_file.write(raw)
+            path = cookie_file.name
+        yield path
+    finally:
+        if path:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
 
 def _safe_format(fmt: dict[str, Any], index: int) -> dict[str, Any] | None:
     media_url = fmt.get("url")
@@ -151,20 +173,23 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
             ])
         info = None
         last_download_error: Exception | None = None
-        for attempt_options in client_attempts:
-            try:
-                with yt_dlp.YoutubeDL({**options, **attempt_options}) as ydl:
-                    info = ydl.extract_info(url, download=False)
-                if isinstance(info, dict):
-                    break
-            except yt_dlp.utils.DownloadError as exc:
-                last_download_error = exc
-                # Only continue client fallback for YouTube access challenges.
-                message = str(exc).lower()
-                if platform != "youtube" or not any(
-                    marker in message for marker in ("not a bot", "sign in", "confirm you're")
-                ):
-                    raise
+        with x_cookie_file(platform) as cookie_path:
+            if cookie_path:
+                options["cookiefile"] = cookie_path
+            for attempt_options in client_attempts:
+                try:
+                    with yt_dlp.YoutubeDL({**options, **attempt_options}) as ydl:
+                        info = ydl.extract_info(url, download=False)
+                    if isinstance(info, dict):
+                        break
+                except yt_dlp.utils.DownloadError as exc:
+                    last_download_error = exc
+                    # Only continue client fallback for YouTube access challenges.
+                    message = str(exc).lower()
+                    if platform != "youtube" or not any(
+                        marker in message for marker in ("not a bot", "sign in", "confirm you're")
+                    ):
+                        raise
         if not isinstance(info, dict) and last_download_error is not None:
             raise last_download_error
     except yt_dlp.utils.DownloadError as exc:
@@ -247,8 +272,11 @@ def _download_media_with_ytdlp(source_url: str, platform: str, format_id: str, m
     with tempfile.TemporaryDirectory(prefix=f"ultimate-{platform}-") as directory:
         options["outtmpl"] = os.path.join(directory, "media.%(ext)s")
         try:
-            with yt_dlp.YoutubeDL(options) as ydl:
-                info = ydl.extract_info(source_url, download=True)
+            with x_cookie_file(platform) as cookie_path:
+                if cookie_path:
+                    options["cookiefile"] = cookie_path
+                with yt_dlp.YoutubeDL(options) as ydl:
+                    info = ydl.extract_info(source_url, download=True)
                 if not isinstance(info, dict):
                     raise ValueError("no_media")
                 candidates = glob.glob(os.path.join(directory, "media.*"))
