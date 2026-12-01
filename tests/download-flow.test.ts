@@ -156,7 +156,7 @@ describe('delivery', () => {
     await h.press(ALICE, cardCb(h, ALICE, ':v'));
     const video = h.tg.of('video', ALICE)[0];
     assert.ok(video && typeof video.media === 'object', 'X video is uploaded as normalized bytes');
-    assert.equal(proxyCall?.sourceUrl, xLink);
+    assert.equal(proxyCall?.sourceUrl, 'https://x.com/laurahernan276/status/2127763718444548385');
     assert.equal(proxyCall?.formatId, 'v1080');
     assert.ok((video.media as { filename: string }).filename.endsWith('.mp4'));
     assert.equal((await lastJob(h))?.['status'], 'COMPLETED');
