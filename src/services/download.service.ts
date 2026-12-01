@@ -415,7 +415,7 @@ export class DownloadService {
     }
     // X has an external transcode step; release abandoned X sends sooner so a failed
     // resolver/Telegram request cannot hold the dedupe lock for five minutes.
-    for (const job of await this.app.downloads.stuckSendingForPlatform('x', now - 90)) {
+    for (const job of await this.app.downloads.stuckSendingForPlatform('x', now - 240)) {
       await this.fail(job, new AppError('INTERRUPTED', 'X sending stalled'));
       failed++;
     }

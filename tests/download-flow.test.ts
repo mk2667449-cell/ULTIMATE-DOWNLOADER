@@ -524,7 +524,7 @@ describe('recovery of interrupted jobs (nothing is lost on restart)', () => {
     assert.ok(h.tg.lastText(ALICE).includes('توقفت المعالجة'));
   });
 
-  it('recovers stalled X sends after 90 seconds while preserving the 300-second window for TikTok', async () => {
+  it('recovers stalled X sends after 240 seconds while preserving the 300-second window for TikTok', async () => {
     const h = await createHarness();
     await h.say(ALICE, LINK);
     const tiktok = await lastJob(h);
@@ -540,12 +540,17 @@ describe('recovery of interrupted jobs (nothing is lost on restart)', () => {
     await h.app().downloads.transition(xId, ['RECEIVED'], 'SENDING', h.clock.now);
     h.advance(100);
     const first = h.app();
-    assert.equal((await first.download.recoverStuck()).failed, 1);
-    assert.equal((await h.app().downloads.get(xId))?.status, 'FAILED');
+    assert.equal((await first.download.recoverStuck()).failed, 0);
+    assert.equal((await h.app().downloads.get(xId))?.status, 'SENDING');
     assert.equal((await h.app().downloads.get(tiktok!['id'] as number))?.status, 'SENDING');
-    h.advance(210);
+    h.advance(141);
     const second = h.app();
     assert.equal((await second.download.recoverStuck()).failed, 1);
+    assert.equal((await h.app().downloads.get(xId))?.status, 'FAILED');
+    assert.equal((await h.app().downloads.get(tiktok!['id'] as number))?.status, 'SENDING');
+    h.advance(60);
+    const third = h.app();
+    assert.equal((await third.download.recoverStuck()).failed, 1);
     assert.equal((await h.app().downloads.get(tiktok!['id'] as number))?.status, 'FAILED');
   });
 
@@ -559,11 +564,11 @@ describe('recovery of interrupted jobs (nothing is lost on restart)', () => {
     assert.equal((await lastJob(h))?.['status'], 'FAILED');
   });
 
-  it('recovers stalled X sends after three minutes without shortening other platforms’ recovery window', async () => {
+  it('recovers stalled X sends after four minutes without shortening other platforms’ recovery window', async () => {
     const h = await createHarness();
     await h.say(ALICE, 'https://x.com/laurahernan276/status/2127763718444548385/video/1');
     const xId = (await lastJob(h))?.['id'] as number;
-    await h.app().db.run("UPDATE downloads SET status = 'SENDING', updated_at = updated_at - 181 WHERE id = ?", xId);
+    await h.app().db.run("UPDATE downloads SET status = 'SENDING', updated_at = updated_at - 241 WHERE id = ?", xId);
 
     await h.say(BOB, LINK);
     const otherId = (await h.app().db.first<{ id: number }>("SELECT id FROM downloads WHERE platform = 'tiktok' ORDER BY id DESC LIMIT 1"))?.id;
