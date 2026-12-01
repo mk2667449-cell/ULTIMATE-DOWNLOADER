@@ -30,6 +30,7 @@ PLATFORM_HOSTS = {
 class DownloadRequest(BaseModel):
     source_url: str = Field(min_length=12, max_length=2048)
     format_id: str = Field(min_length=1, max_length=64)
+    platform: str = Field(default="tiktok", min_length=1, max_length=20)
     max_bytes: int = Field(default=50 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
 
 class ResolveRequest(BaseModel):
@@ -222,8 +223,8 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
     return result
 
 
-def _download_tiktok_with_ytdlp(source_url: str, format_id: str, max_bytes: int) -> tuple[bytes, str]:
-    """Re-extract the page and download the selected format with yt-dlp's extractor headers."""
+def _download_with_ytdlp(source_url: str, format_id: str, max_bytes: int, platform: str) -> tuple[bytes, str]:
+    """Re-extract and download one selected format using the platform extractor's headers."""
     options = {
         "quiet": True,
         "no_warnings": True,
@@ -237,6 +238,12 @@ def _download_tiktok_with_ytdlp(source_url: str, format_id: str, max_bytes: int)
         "max_filesize": max_bytes,
         "outtmpl": os.path.join(tempfile.gettempdir(), "unused"),
     }
+    if platform == "x":
+        # X may expose segmented streams; reassemble and remux them into a normal MP4.
+        import imageio_ffmpeg
+        options["ffmpeg_location"] = imageio_ffmpeg.get_ffmpeg_exe()
+        options["merge_output_format"] = "mp4"
+        options["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]
     with tempfile.TemporaryDirectory(prefix="ultimate-tiktok-") as directory:
         options["outtmpl"] = os.path.join(directory, "media.%(ext)s")
         try:
@@ -274,12 +281,15 @@ def _download_tiktok_with_ytdlp(source_url: str, format_id: str, max_bytes: int)
 
 @app.post("/download")
 async def download_media(body: DownloadRequest, _: None = Depends(require_api_key)) -> Response:
-    """Download a TikTok video using yt-dlp's extractor context, then return bounded bytes."""
-    source_url = validate_target(body.source_url, "tiktok")
+    """Download a selected TikTok/X video using yt-dlp, then return bounded bytes."""
+    platform = body.platform.strip().lower()
+    if platform not in {"tiktok", "x"}:
+        raise HTTPException(status_code=400, detail="unsupported download platform")
+    source_url = validate_target(body.source_url, platform)
     if not body.format_id or not all(ch.isalnum() or ch in "_.-" for ch in body.format_id) or len(body.format_id) > 64:
         raise HTTPException(status_code=400, detail="invalid format id")
     payload, content_type = await run_in_threadpool(
-        _download_tiktok_with_ytdlp, source_url, body.format_id, body.max_bytes
+        _download_with_ytdlp, source_url, body.format_id, body.max_bytes, platform
     )
     return Response(
         content=payload,
