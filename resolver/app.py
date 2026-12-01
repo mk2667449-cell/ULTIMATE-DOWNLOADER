@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
+import imageio_ffmpeg
 import yt_dlp
 
 app = FastAPI(title="Ultimate Downloader Resolver", version="1.1.0")
@@ -133,7 +134,7 @@ def download_selected(source_url: str, format_id: str, max_bytes: int, normalize
                 # may not decode consistently. Produce a conventional H.264/AAC MP4.
                 target_path = os.path.join(directory, "playable.mp4")
                 subprocess.run([
-                    "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                    imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                     "-i", source_path, "-map", "0:v:0", "-map", "0:a?",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
