@@ -321,6 +321,18 @@ export class DownloadService {
     const send = (media: MediaInput): Promise<unknown> =>
       kind === 'video' ? this.app.tg.sendVideo(chatId, media, opts) : this.app.tg.sendAudio(chatId, media, opts);
 
+    // X media URLs may be fragmented or use codecs that Telegram mobile players
+    // cannot decode reliably. Always normalize X video through the resolver to MP4.
+    if (kind === 'video' && info.platform === 'x' && this.app.resolver.downloadMedia) {
+      const blob = await this.app.resolver.downloadMedia(info.canonicalUrl, fmt.id, max);
+      try {
+        await send({ data: blob, filename: safeFileName(info, { ...fmt, ext: 'mp4' }) });
+      } catch (e) {
+        throw new AppError('SEND_FAILED', e instanceof Error ? e.message : 'upload failed', { cause: e });
+      }
+      return blob.size;
+    }
+
     if (size === undefined || size <= TELEGRAM_URL_SEND_LIMIT) {
       try {
         await send(fmt.url);
