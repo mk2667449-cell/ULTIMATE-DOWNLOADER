@@ -23,7 +23,7 @@ const EXPECTED_ERRORS = new Set([
 
 function safeFileName(info: MediaInfo, fmt: MediaFormat): string {
   const base = (info.title ?? `${info.platform}-media`).replace(/[^\p{L}\p{N}._ -]+/gu, '').trim().slice(0, 60) || 'media';
-  const ext = (fmt.ext ?? (fmt.kind === 'video' ? 'mp4' : fmt.kind === 'audio' ? 'mp3' : 'jpg')).replace(/[^a-z0-9]/gi, '').slice(0, 5);
+  const ext = (info.platform === 'x' && fmt.kind === 'video' ? 'mp4' : fmt.ext ?? (fmt.kind === 'video' ? 'mp4' : fmt.kind === 'audio' ? 'mp3' : 'jpg')).replace(/[^a-z0-9]/gi, '').slice(0, 5);
   return `${base}.${ext}`;
 }
 
@@ -312,6 +312,20 @@ export class DownloadService {
     const max = (await this.app.settings.getInt('max_file_mb')) * MB;
     const size = fmt.sizeBytes;
     if (size !== undefined && size > max) throw new AppError('FILE_TOO_LARGE', `size ${size} > ${max}`);
+
+    // X CDN format URLs can point to segmented/fragmented streams. Always let yt-dlp
+    // re-fetch the selected format and package it as a playable MP4 before Telegram upload.
+    // This branch is intentionally X-only; TikTok and the other platforms keep their paths.
+    if (kind === 'video' && info.platform === 'x') {
+      if (!this.app.resolver.downloadMedia) throw new AppError('SEND_FAILED', 'X media proxy is unavailable');
+      const blob = await this.app.resolver.downloadMedia(info.canonicalUrl, fmt.id, max, 'x');
+      try {
+        await send({ data: blob, filename: safeFileName(info, fmt) });
+      } catch (e) {
+        throw new AppError('SEND_FAILED', e instanceof Error ? e.message : 'upload failed', { cause: e });
+      }
+      return blob.size;
+    }
     const opts = {
       caption,
       parseMode: 'HTML' as const,
