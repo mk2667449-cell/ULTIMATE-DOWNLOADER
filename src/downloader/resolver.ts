@@ -119,7 +119,9 @@ export class HttpResolver implements Resolver {
         method: 'POST',
         headers: this.headers(true),
         body: JSON.stringify({ source_url: sourceUrl, format_id: formatId, platform, max_bytes: maxBytes }),
-        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+        // X media remuxing/re-encoding runs in the Resolver; allow it a bounded
+        // 180 seconds. Keep the existing timeout unchanged for TikTok and other callers.
+        signal: AbortSignal.timeout(platform === 'x' ? 180_000 : Math.max(this.timeoutMs, 60_000)),
       });
     } catch (e) {
       throw new AppError('SEND_FAILED', 'resolver media proxy request failed', { cause: e, retryable: true });
