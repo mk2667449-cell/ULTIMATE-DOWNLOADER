@@ -524,6 +524,31 @@ describe('recovery of interrupted jobs (nothing is lost on restart)', () => {
     assert.ok(h.tg.lastText(ALICE).includes('توقفت المعالجة'));
   });
 
+  it('recovers stalled X sends after 90 seconds while preserving the 300-second window for TikTok', async () => {
+    const h = await createHarness();
+    await h.say(ALICE, LINK);
+    const tiktok = await lastJob(h);
+    assert.ok(tiktok?.['id']);
+    const user = (await h.user(ALICE))!;
+    const xId = await h.app().downloads.create(
+      { userId: user.id, chatId: ALICE, sourceUrl: 'https://x.com/user/status/1234567890123456789', dedupeKey: 'x-stalled', platform: 'x' },
+      h.clock.now,
+      h.clock.now + 1800,
+    );
+    assert.ok(xId);
+    await h.app().downloads.transition(tiktok!['id'] as number, ['READY'], 'SENDING', h.clock.now);
+    await h.app().downloads.transition(xId, ['RECEIVED'], 'SENDING', h.clock.now);
+    h.advance(100);
+    const first = h.app();
+    assert.equal((await first.download.recoverStuck()).failed, 1);
+    assert.equal((await h.app().downloads.get(xId))?.status, 'FAILED');
+    assert.equal((await h.app().downloads.get(tiktok!['id'] as number))?.status, 'SENDING');
+    h.advance(210);
+    const second = h.app();
+    assert.equal((await second.download.recoverStuck()).failed, 1);
+    assert.equal((await h.app().downloads.get(tiktok!['id'] as number))?.status, 'FAILED');
+  });
+
   it('fails sends that never finished', async () => {
     const h = await createHarness();
     await h.say(ALICE, LINK);
