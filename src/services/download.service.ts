@@ -321,7 +321,10 @@ export class DownloadService {
     const send = (media: MediaInput): Promise<unknown> =>
       kind === 'video' ? this.app.tg.sendVideo(chatId, media, opts) : this.app.tg.sendAudio(chatId, media, opts);
 
-    if (size === undefined || size <= TELEGRAM_URL_SEND_LIMIT) {
+    // X streams can be accepted by Telegram even when their container/codecs are not mobile-player friendly.
+    // Force X video through the resolver's H.264/AAC MP4 normalization endpoint; keep TikTok's path unchanged.
+    const useResolverForX = kind === 'video' && info.platform === 'x' && Boolean(this.app.resolver.downloadMedia);
+    if (!useResolverForX && (size === undefined || size <= TELEGRAM_URL_SEND_LIMIT)) {
       try {
         await send(fmt.url);
         return size;
@@ -330,7 +333,7 @@ export class DownloadService {
         // otherwise fall through to the upload path
       }
     }
-    const blob = kind === 'video' && info.platform === 'tiktok' && this.app.resolver.downloadMedia
+    const blob = kind === 'video' && (info.platform === 'tiktok' || info.platform === 'x') && this.app.resolver.downloadMedia
       ? await this.app.resolver.downloadMedia(info.canonicalUrl, fmt.id, max)
       : await fetchBounded(fmt.url, max, this.app.fetchImpl);
     try {
