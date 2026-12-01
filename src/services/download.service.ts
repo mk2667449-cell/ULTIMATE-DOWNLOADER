@@ -336,7 +336,7 @@ export class DownloadService {
       }
     }
     const blob = useResolverProxy
-      ? await this.app.resolver.downloadMedia!(info.canonicalUrl, fmt.id, max)
+      ? await this.app.resolver.downloadMedia!(info.canonicalUrl, fmt.id, max, info.platform)
       : await fetchBounded(fmt.url, max, this.app.fetchImpl);
     const uploadFormat = info.platform === 'x' && kind === 'video' ? { ...fmt, ext: 'mp4' } : fmt;
     try {
