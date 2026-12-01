@@ -152,6 +152,9 @@ describe('delivery', () => {
       proxyCall = { sourceUrl, formatId, maxBytes };
       return new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: 'video/mp4' });
     };
+    h.resolver.fallback = okResult({
+      formats: [{ id: 'v1080', kind: 'video', url: 'https://cdn.example.com/x-stream.m3u8', height: 1080, ext: 'm3u8' }],
+    });
     await h.say(ALICE, xLink);
     await h.press(ALICE, cardCb(h, ALICE, ':v'));
     const video = h.tg.of('video', ALICE)[0];
