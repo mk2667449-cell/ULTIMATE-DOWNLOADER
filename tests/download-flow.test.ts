@@ -143,6 +143,25 @@ describe('delivery', () => {
     assert.ok(h.tg.of('delete', ALICE).length >= 1, 'temporary "sending" message removed');
   });
 
+
+  it('X videos are downloaded through the resolver proxy instead of passing the raw stream URL to Telegram', async () => {
+    const h = await createHarness();
+    const xLink = 'https://x.com/laurahernan276/status/2127763718444548385/video/1';
+    let proxyCall: { sourceUrl: string; formatId: string; maxBytes: number } | undefined;
+    h.resolver.downloadMedia = async (sourceUrl, formatId, maxBytes) => {
+      proxyCall = { sourceUrl, formatId, maxBytes };
+      return new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], { type: 'video/mp4' });
+    };
+    await h.say(ALICE, xLink);
+    await h.press(ALICE, cardCb(h, ALICE, ':v'));
+    const video = h.tg.of('video', ALICE)[0];
+    assert.ok(video && typeof video.media === 'object', 'X video is uploaded as normalized bytes');
+    assert.equal(proxyCall?.sourceUrl, xLink);
+    assert.equal(proxyCall?.formatId, 'v1080');
+    assert.ok((video.media as { filename: string }).filename.endsWith('.mp4'));
+    assert.equal((await lastJob(h))?.['status'], 'COMPLETED');
+  });
+
   it('selects a specific quality', async () => {
     const h = await createHarness();
     await h.say(ALICE, LINK);
