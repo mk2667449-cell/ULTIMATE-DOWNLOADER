@@ -11,7 +11,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import yt_dlp
-import imageio_ffmpeg
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
@@ -31,6 +30,7 @@ PLATFORM_HOSTS = {
 class DownloadRequest(BaseModel):
     source_url: str = Field(min_length=12, max_length=2048)
     format_id: str = Field(min_length=1, max_length=64)
+    platform: str = Field(default="tiktok", min_length=1, max_length=20)
     max_bytes: int = Field(default=50 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
 
 class ResolveRequest(BaseModel):
@@ -223,8 +223,8 @@ def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[st
     return result
 
 
-def _download_media_with_ytdlp(source_url: str, platform: str, format_id: str, max_bytes: int) -> tuple[bytes, str]:
-    """Download a selected TikTok/X format with extractor headers and normalize it to MP4."""
+def _download_with_ytdlp(source_url: str, format_id: str, max_bytes: int, platform: str) -> tuple[bytes, str]:
+    """Re-extract and download one selected format using the platform extractor's headers."""
     options = {
         "quiet": True,
         "no_warnings": True,
@@ -236,12 +236,15 @@ def _download_media_with_ytdlp(source_url: str, platform: str, format_id: str, m
         "extractor_retries": 2,
         "format": format_id,
         "max_filesize": max_bytes,
-        "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
-        "merge_output_format": "mp4",
-        "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
         "outtmpl": os.path.join(tempfile.gettempdir(), "unused"),
     }
-    with tempfile.TemporaryDirectory(prefix=f"ultimate-{platform}-") as directory:
+    if platform == "x":
+        # X may expose segmented streams; reassemble and remux them into a normal MP4.
+        import imageio_ffmpeg
+        options["ffmpeg_location"] = imageio_ffmpeg.get_ffmpeg_exe()
+        options["merge_output_format"] = "mp4"
+        options["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]
+    with tempfile.TemporaryDirectory(prefix="ultimate-tiktok-") as directory:
         options["outtmpl"] = os.path.join(directory, "media.%(ext)s")
         try:
             with yt_dlp.YoutubeDL(options) as ydl:
@@ -278,16 +281,15 @@ def _download_media_with_ytdlp(source_url: str, platform: str, format_id: str, m
 
 @app.post("/download")
 async def download_media(body: DownloadRequest, _: None = Depends(require_api_key)) -> Response:
-    """Download a TikTok/X video with yt-dlp, normalize its container to MP4, and return bounded bytes."""
-    host = (urlsplit(body.source_url).hostname or "").lower().rstrip(".")
-    platform = next((name for name in ("tiktok", "x") if any(host == domain or host.endswith("." + domain) for domain in PLATFORM_HOSTS[name])), None)
-    if platform is None:
-        raise HTTPException(status_code=400, detail="URL does not match a supported video platform")
+    """Download a selected TikTok/X video using yt-dlp, then return bounded bytes."""
+    platform = body.platform.strip().lower()
+    if platform not in {"tiktok", "x"}:
+        raise HTTPException(status_code=400, detail="unsupported download platform")
     source_url = validate_target(body.source_url, platform)
     if not body.format_id or not all(ch.isalnum() or ch in "_.-" for ch in body.format_id) or len(body.format_id) > 64:
         raise HTTPException(status_code=400, detail="invalid format id")
     payload, content_type = await run_in_threadpool(
-        _download_media_with_ytdlp, source_url, platform, body.format_id, body.max_bytes
+        _download_with_ytdlp, source_url, body.format_id, body.max_bytes, platform
     )
     return Response(
         content=payload,
