@@ -113,13 +113,14 @@ export class HttpResolver implements Resolver {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 100 * 1024 * 1024) {
       throw new AppError('FILE_TOO_LARGE', 'invalid media size limit');
     }
+    const mediaTimeoutMs = platform === 'x' ? 8 * 60_000 : 60_000;
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.baseUrl}/download`, {
         method: 'POST',
         headers: this.headers(true),
         body: JSON.stringify({ source_url: sourceUrl, format_id: formatId, platform, max_bytes: maxBytes }),
-        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, mediaTimeoutMs)),
       });
     } catch (e) {
       throw new AppError('SEND_FAILED', 'resolver media proxy request failed', { cause: e, retryable: true });

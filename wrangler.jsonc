@@ -28,9 +28,24 @@
   "vars": {
     "APP_VERSION": "1.0.1",
     "PROVIDER_API_URL": "https://ultimate-downloader-resolver.onrender.com"
+  },
+
+  "queues": {
+    "producers": [
+      { "queue": "ultimate-downloader-downloads", "binding": "DOWNLOAD_QUEUE" }
+    ],
+    "consumers": [
+      {
+        "queue": "ultimate-downloader-downloads",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 3,
+        "dead_letter_queue": "ultimate-downloader-downloads-dlq"
+      }
+    ]
   }
 
-  // Optional Queues remain disabled until explicitly provisioned.
+  // Secrets remain configured separately in Cloudflare.
   // Secrets must be configured separately in Cloudflare:
   // TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, OWNER_ID,
   // PROVIDER_API_URL, PROVIDER_API_KEY

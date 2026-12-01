@@ -413,9 +413,9 @@ export class DownloadService {
       this.app.enqueueDownload({ type: 'analyze', downloadId: job.id });
       retried++;
     }
-    // X has an external transcode step; release abandoned X sends sooner so a failed
-    // resolver/Telegram request cannot hold the dedupe lock for five minutes.
-    for (const job of await this.app.downloads.stuckSendingForPlatform('x', now - 90)) {
+    // X transfers can legitimately spend several minutes in the Resolver and Telegram upload.
+    // The Queue consumer allows 15 minutes; recover only after an 11-minute safety window.
+    for (const job of await this.app.downloads.stuckSendingForPlatform('x', now - 660)) {
       await this.fail(job, new AppError('INTERRUPTED', 'X sending stalled'));
       failed++;
     }
