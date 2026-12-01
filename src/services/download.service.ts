@@ -338,8 +338,9 @@ export class DownloadService {
     const blob = useResolverProxy
       ? await this.app.resolver.downloadMedia!(info.canonicalUrl, fmt.id, max)
       : await fetchBounded(fmt.url, max, this.app.fetchImpl);
+    const uploadFormat = info.platform === 'x' && kind === 'video' ? { ...fmt, ext: 'mp4' } : fmt;
     try {
-      await send({ data: blob, filename: safeFileName(info, fmt) });
+      await send({ data: blob, filename: safeFileName(info, uploadFormat) });
     } catch (e) {
       throw new AppError('SEND_FAILED', e instanceof Error ? e.message : 'upload failed', { cause: e });
     }
