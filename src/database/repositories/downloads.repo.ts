@@ -178,19 +178,12 @@ export class DownloadsRepo {
     );
   }
 
-  stuckSending(olderThan: number, limit = 20, platform?: string): Promise<DownloadRow[]> {
-    return platform
-      ? this.db.all<DownloadRow>(
-          `SELECT * FROM downloads WHERE status = 'SENDING' AND updated_at < ? AND platform = ? ORDER BY id LIMIT ?`,
-          olderThan,
-          platform,
-          limit,
-        )
-      : this.db.all<DownloadRow>(
-          `SELECT * FROM downloads WHERE status = 'SENDING' AND updated_at < ? ORDER BY id LIMIT ?`,
-          olderThan,
-          limit,
-        );
+  stuckSending(olderThan: number, limit = 20): Promise<DownloadRow[]> {
+    return this.db.all<DownloadRow>(
+      `SELECT * FROM downloads WHERE status = 'SENDING' AND updated_at < ? ORDER BY id LIMIT ?`,
+      olderThan,
+      limit,
+    );
   }
 
   /** X uploads use an external transcode + Telegram upload; recover only X sooner than other platforms. */
