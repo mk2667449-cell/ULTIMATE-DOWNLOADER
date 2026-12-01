@@ -7,6 +7,7 @@ import type { Harness } from './helpers/harness.ts';
 import { okResult } from './helpers/fake-resolver.ts';
 
 const LINK = 'https://www.tiktok.com/@u/video/7234567890123456789';
+const X_LINK = 'https://x.com/laurahernan276/status/2127763718444548385/video/1?s=19';
 
 async function lastJob(h: Harness) {
   return h.app().db.first<Record<string, unknown>>('SELECT * FROM downloads ORDER BY id DESC LIMIT 1');
@@ -122,6 +123,24 @@ describe('link -> analysis -> card', () => {
 });
 
 describe('delivery', () => {
+  it('X videos always use the resolver MP4-normalization download path', async () => {
+    const h = await createHarness();
+    const downloads: { sourceUrl: string; formatId: string; maxBytes: number }[] = [];
+    h.resolver.downloadMedia = async (sourceUrl, formatId, maxBytes) => {
+      downloads.push({ sourceUrl, formatId, maxBytes });
+      return new Blob([new Uint8Array(2048)], { type: 'video/mp4' });
+    };
+    await h.say(ALICE, X_LINK);
+    await h.press(ALICE, cardCb(h, ALICE, ':v'));
+    const video = h.tg.of('video', ALICE)[0];
+    assert.ok(video && typeof video.media === 'object', 'normalized MP4 is uploaded as a file');
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0]?.sourceUrl, 'https://x.com/laurahernan276/status/2127763718444548385');
+    assert.equal(downloads[0]?.formatId, 'v1080');
+    assert.ok((downloads[0]?.maxBytes ?? 0) > 0);
+    assert.equal((await lastJob(h))?.['status'], 'COMPLETED');
+  });
+
   it('video: best quality, signature caption, job COMPLETED with file size', async () => {
     const h = await createHarness();
     await h.say(ALICE, LINK);
