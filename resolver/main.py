@@ -236,11 +236,13 @@ def _download_media_with_ytdlp(source_url: str, platform: str, format_id: str, m
         "extractor_retries": 2,
         "format": format_id,
         "max_filesize": max_bytes,
-        "ffmpeg_location": imageio_ffmpeg.get_ffmpeg_exe(),
-        "merge_output_format": "mp4",
-        "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
         "outtmpl": os.path.join(tempfile.gettempdir(), "unused"),
     }
+    if platform == "x":
+        # Only X needs remuxing; preserve the existing TikTok download options unchanged.
+        options["ffmpeg_location"] = imageio_ffmpeg.get_ffmpeg_exe()
+        options["merge_output_format"] = "mp4"
+        options["postprocessors"] = [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]
     with tempfile.TemporaryDirectory(prefix=f"ultimate-{platform}-") as directory:
         options["outtmpl"] = os.path.join(directory, "media.%(ext)s")
         try:
