@@ -23,6 +23,7 @@ export class FakeResolver implements Resolver {
   configured = true;
   readonly calls: { url: string; platform: PlatformId }[] = [];
   private readonly responses = new Map<string, RawResolverResult | Error>();
+  downloadMedia?: (sourceUrl: string, formatId: string, maxBytes: number) => Promise<Blob>;
   fallback: RawResolverResult | Error = okResult();
 
   set(url: string, response: RawResolverResult | Error): void {
