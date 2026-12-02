@@ -35,27 +35,45 @@ export class DownloadEngine {
 
   async prepare(rawUrl: string): Promise<PreparedLink> {
     let detection = this.detect(rawUrl);
-    if (detection.parsed.needsExpansion) {
-      const expanded = await expandRedirects(detection.url, this.o.fetchImpl, (h) => this.o.registry.isKnownHost(h), {
+    if (detection.parsed.needsExpansion) detection = await this.expandShortLink(detection);
+    const provider = detection.provider;
+    if (!(await this.o.isPlatformEnabled(provider.id))) throw new AppError('PLATFORM_DISABLED', `${provider.id} disabled`);
+    return { provider, detection };
+  }
+
+  /**
+   * Expands short links while preserving the original URL when the platform returns
+   * a landing page or blocks expansion. Unsafe redirects and cross-platform redirects
+   * remain rejected.
+   */
+  private async expandShortLink(original: Detection): Promise<Detection> {
+    let expandedHref: string;
+    try {
+      const expanded = await expandRedirects(original.url, this.o.fetchImpl, (h) => this.o.registry.isKnownHost(h), {
         isFinal: (u) => {
           const p = this.o.registry.findByHost(u.hostname)?.parse(u);
           return p !== null && p !== undefined && !p.needsExpansion;
         },
       });
-      const again = detect(this.o.registry, expanded.href);
-      // Some TikTok short URLs return an HTML page without an HTTP redirect (or a
-      // redirect chain that remains short). yt-dlp/resolvers can handle the short
-      // URL directly, so preserve it instead of rejecting a valid TikTok share.
-      if (again.provider.id === detection.provider.id && !again.parsed.needsExpansion) detection = again;
-      else if (expanded.href !== detection.url.href) {
-        if (again.provider.id !== detection.provider.id) throw new AppError('UNSUPPORTED_CONTENT', 'short link redirected to a different platform');
-        // Only accept a successfully expanded link; if it remains a short link,
-        // keep the original detection and pass it through to the resolver.
-      }
+      expandedHref = expanded.href;
+    } catch (e) {
+      if (e instanceof AppError && e.code === 'RESOLVER_TIMEOUT') return original;
+      throw e;
     }
-    const provider = detection.provider;
-    if (!(await this.o.isPlatformEnabled(provider.id))) throw new AppError('PLATFORM_DISABLED', `${provider.id} disabled`);
-    return { provider, detection };
+    let again: Detection;
+    try {
+      again = detect(this.o.registry, expandedHref);
+    } catch (e) {
+      if (e instanceof AppError && e.code === 'UNSUPPORTED_CONTENT') return original;
+      if (e instanceof AppError && e.code === 'UNSUPPORTED_PLATFORM') {
+        throw new AppError('UNSUPPORTED_CONTENT', 'short link redirected to a different platform', { cause: e });
+      }
+      throw e;
+    }
+    if (again.provider.id !== original.provider.id) {
+      throw new AppError('UNSUPPORTED_CONTENT', 'short link redirected to a different platform');
+    }
+    return again.parsed.needsExpansion ? original : again;
   }
 
   async resolve(prepared: PreparedLink): Promise<{ info: MediaInfo; fromCache: boolean }> {
