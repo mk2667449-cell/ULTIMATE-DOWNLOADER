@@ -445,7 +445,7 @@ describe('usage logs, CSV export and statistics', () => {
     }, h.clock.now, h.clock.now + 100);
     await h.app().db.run(
       "UPDATE downloads SET status = 'FAILED', error_code = 'CONTENT_PRIVATE' WHERE id = ?",
-      historicalYoutube.id,
+      historicalYoutube,
     );
     await h.say(BOB, 'https://vimeo.com/123456789');
   }
