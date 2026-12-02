@@ -439,8 +439,11 @@ describe('errors and limits', () => {
     await h.say(ALICE, LINK);
     assert.equal((await lastJob(h))?.['error_code'], 'PLATFORM_DISABLED');
     assert.equal(h.resolver.calls.length, 0);
+    const beforeYoutube = await jobCount(h);
     await h.say(ALICE, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
-    assert.equal((await lastJob(h))?.['status'], 'READY');
+    assert.equal(await jobCount(h), beforeYoutube);
+    assert.ok(h.tg.lastText(ALICE).includes('تنزيل YouTube غير متاح'));
+    assert.equal(h.resolver.calls.length, 0);
   });
 
   it('error messages overridden by the owner are used (and HTML-escaped)', async () => {
@@ -465,14 +468,14 @@ describe('errors and limits', () => {
   it('enforces the hourly request limit and tells the user when to retry', async () => {
     const h = await createHarness();
     await h.app().settings.set('max_requests_per_hour', '2');
-    await h.say(ALICE, 'https://www.youtube.com/watch?v=aaaaaaaaaaa');
-    await h.say(ALICE, 'https://www.youtube.com/watch?v=bbbbbbbbbbb');
-    await h.say(ALICE, 'https://www.youtube.com/watch?v=ccccccccccc');
+    await h.say(ALICE, 'https://www.tiktok.com/@u/video/1111111111111111111');
+    await h.say(ALICE, 'https://www.tiktok.com/@u/video/2222222222222222222');
+    await h.say(ALICE, 'https://www.tiktok.com/@u/video/3333333333333333333');
     assert.equal(await jobCount(h), 2);
     assert.ok(h.tg.lastText(ALICE).includes('الحد الأقصى للطلبات'));
     assert.match(h.tg.lastText(ALICE), /بعد \d+ دقيقة/);
     h.advance(3601);
-    await h.say(ALICE, 'https://www.youtube.com/watch?v=ccccccccccc');
+    await h.say(ALICE, 'https://www.tiktok.com/@u/video/4444444444444444444');
     assert.equal(await jobCount(h), 3);
   });
 

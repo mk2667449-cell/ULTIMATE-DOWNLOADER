@@ -21,6 +21,28 @@ export async function processLink(
   try {
     const url = parseUserUrl(rawUrl); // invalid/unsafe links are rejected before asking for subscriptions
     const sanitized = sanitizeUrl(url);
+    const detection = app.engine.detect(sanitized);
+
+    // YouTube downloads are intentionally disabled by policy. Reject before subscription,
+    // job creation, resolver calls, or any media processing.
+    if (detection.provider.id === 'youtube') {
+      await app.tg.sendMessage(
+        chatId,
+        [
+          '⚖️ <b>تنبيه قانوني — تنزيل YouTube غير متاح</b>',
+          '',
+          'لا يوفّر هذا البوت خدمة تنزيل الفيديوهات أو الصوت من YouTube.',
+          'قد يخالف تنزيل المحتوى دون إذن شروط YouTube وحقوق النشر، وقد يكون غير قانوني بحسب نوع المحتوى والقانون المعمول به.',
+          '',
+          'يمكنك مشاهدة المحتوى عبر تطبيق أو موقع YouTube الرسمي.',
+          '',
+          'نحترم حقوق أصحاب المحتوى وشروط المنصات.',
+        ].join('\n'),
+        { parseMode: 'HTML' },
+      );
+      return;
+    }
+
     if (!opts.skipSubscription) {
       const sub = await app.subscription.check(user.telegram_id);
       if (!sub.ok) {

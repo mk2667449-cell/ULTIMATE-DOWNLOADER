@@ -433,8 +433,20 @@ describe('usage logs, CSV export and statistics', () => {
   async function seed(h: Harness): Promise<void> {
     await h.say(ALICE, LINK);
     await h.press(ALICE, callbacksOf(h.tg.lastKeyboard(ALICE)).find((c) => c.endsWith(':v'))!);
-    h.resolver.set('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { ok: false, error: 'private' });
-    await h.say(BOB, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&token=SECRET');
+    const bobId = await register(h, BOB);
+    // Preserve a historical YouTube row for admin-report coverage without
+    // submitting a YouTube URL through the now-blocked public message flow.
+    const historicalYoutube = await h.app().downloads.create({
+      userId: bobId,
+      chatId: BOB,
+      sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      dedupeKey: 'historical-youtube-report-row',
+      platform: 'youtube',
+    }, h.clock.now, h.clock.now + 100);
+    await h.app().db.run(
+      "UPDATE downloads SET status = 'FAILED', error_code = 'CONTENT_PRIVATE' WHERE id = ?",
+      historicalYoutube,
+    );
     await h.say(BOB, 'https://vimeo.com/123456789');
   }
 
