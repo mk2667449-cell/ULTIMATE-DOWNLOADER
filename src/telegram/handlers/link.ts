@@ -37,7 +37,7 @@ export async function processLink(
           'يمكنك مشاهدة المحتوى عبر تطبيق أو موقع YouTube الرسمي.',
           '',
           'نحترم حقوق أصحاب المحتوى وشروط المنصات.',
-        ].join('\\n'),
+        ].join('\n'),
         { parseMode: 'HTML' },
       );
       return;
