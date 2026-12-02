@@ -475,7 +475,7 @@ describe('errors and limits', () => {
     assert.ok(h.tg.lastText(ALICE).includes('الحد الأقصى للطلبات'));
     assert.match(h.tg.lastText(ALICE), /بعد \d+ دقيقة/);
     h.advance(3601);
-    await h.say(ALICE, 'https://www.youtube.com/watch?v=ccccccccccc');
+    await h.say(ALICE, 'https://www.tiktok.com/@u/video/4444444444444444444');
     assert.equal(await jobCount(h), 3);
   });
 
