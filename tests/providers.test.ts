@@ -259,12 +259,14 @@ describe('DownloadEngine', () => {
     await e.analyze('https://vm.tiktok.com/ZMabc123/');
     assert.equal(resolver.calls[0]?.url, 'https://www.tiktok.com/@u/video/7234567890123456789');
   });
-  it('rejects a short link that redirects to another platform or to non-content pages', async () => {
+  it('rejects a short link that redirects to another platform, and keeps the short link for non-content pages', async () => {
     const other: typeof fetch = async () => new Response(null, { status: 301, headers: { location: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' } });
     await assert.rejects((await engine({ fetchImpl: other })).e.analyze('https://vm.tiktok.com/ZMabc123/'), (er: unknown) => code(er) === 'UNSUPPORTED_CONTENT');
     const profile: typeof fetch = async (input) =>
       String(input).includes('vm.tiktok.com') ? new Response(null, { status: 301, headers: { location: 'https://www.tiktok.com/@someone' } }) : new Response('x');
-    await assert.rejects((await engine({ fetchImpl: profile })).e.analyze('https://vm.tiktok.com/ZMabc123/'), (er: unknown) => code(er) === 'UNSUPPORTED_CONTENT');
+    const kept = await engine({ fetchImpl: profile });
+    await kept.e.analyze('https://vm.tiktok.com/ZMabc123/');
+    assert.equal(kept.resolver.calls[0]?.url, 'https://vm.tiktok.com/ZMabc123/');
   });
   it('does not fetch the final content page after a redirect (fewer requests to the platform)', async () => {
     const urls: string[] = [];
