@@ -468,9 +468,9 @@ describe('errors and limits', () => {
   it('enforces the hourly request limit and tells the user when to retry', async () => {
     const h = await createHarness();
     await h.app().settings.set('max_requests_per_hour', '2');
-    await h.say(ALICE, 'https://www.youtube.com/watch?v=aaaaaaaaaaa');
-    await h.say(ALICE, 'https://www.youtube.com/watch?v=bbbbbbbbbbb');
-    await h.say(ALICE, 'https://www.youtube.com/watch?v=ccccccccccc');
+    await h.say(ALICE, 'https://www.tiktok.com/@u/video/1111111111111111111');
+    await h.say(ALICE, 'https://www.tiktok.com/@u/video/2222222222222222222');
+    await h.say(ALICE, 'https://www.tiktok.com/@u/video/3333333333333333333');
     assert.equal(await jobCount(h), 2);
     assert.ok(h.tg.lastText(ALICE).includes('الحد الأقصى للطلبات'));
     assert.match(h.tg.lastText(ALICE), /بعد \d+ دقيقة/);
