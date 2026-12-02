@@ -27,7 +27,14 @@ PLATFORM_HOSTS = {
     "instagram": ("instagram.com",),
     "youtube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
     "x": ("x.com", "twitter.com"),
-    "facebook": ("facebook.com", "fb.watch"),
+    "facebook": ("facebook.com", "fb.watch", "fb.com"),
+    "pinterest": ("pinterest.com", "pin.it"),
+    "reddit": ("reddit.com", "redd.it"),
+    "snapchat": ("snapchat.com",),
+    "threads": ("threads.net", "threads.com"),
+    "vimeo": ("vimeo.com",),
+    "dailymotion": ("dailymotion.com", "dai.ly"),
+    "twitch": ("twitch.tv",),
 }
 
 class DownloadRequest(BaseModel):
