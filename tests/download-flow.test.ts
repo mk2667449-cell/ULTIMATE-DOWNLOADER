@@ -439,8 +439,11 @@ describe('errors and limits', () => {
     await h.say(ALICE, LINK);
     assert.equal((await lastJob(h))?.['error_code'], 'PLATFORM_DISABLED');
     assert.equal(h.resolver.calls.length, 0);
+    const beforeYoutube = await jobCount(h);
     await h.say(ALICE, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
-    assert.equal((await lastJob(h))?.['status'], 'READY');
+    assert.equal(await jobCount(h), beforeYoutube);
+    assert.ok(h.tg.lastText(ALICE).includes('تنزيل YouTube غير متاح'));
+    assert.equal(h.resolver.calls.length, 0);
   });
 
   it('error messages overridden by the owner are used (and HTML-escaped)', async () => {
