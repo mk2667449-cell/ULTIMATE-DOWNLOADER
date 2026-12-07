@@ -1,4 +1,3 @@
-fastapi>=0.115,<1
-uvicorn[standard]>=0.30,<1
-# yt-dlp breaks when platforms change: always build with the newest release (redeploy regularly).
-yt-dlp>=2025.10.1
+fastapi==0.121.3
+uvicorn[standard]==0.38.0
+yt-dlp==2026.11.25

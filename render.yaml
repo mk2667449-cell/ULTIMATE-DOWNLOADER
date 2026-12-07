@@ -1,14 +1,14 @@
 services:
   - type: web
     name: ultimate-downloader-resolver
-    runtime: docker
+    runtime: python
     plan: free
     region: frankfurt
     rootDir: resolver
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     autoDeployTrigger: checksPass
     envVars:
       - key: RESOLVER_API_KEY
-        sync: false # >= 32 characters; must equal PROVIDER_API_KEY in Cloudflare
+        sync: false
