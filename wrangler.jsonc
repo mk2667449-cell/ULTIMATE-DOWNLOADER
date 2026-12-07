@@ -27,7 +27,9 @@
 
   "vars": {
     "APP_VERSION": "1.0.1",
-    "PROVIDER_API_URL": "https://ultimate-downloader-resolver.onrender.com"
+    "PROVIDER_API_URL": "https://ultimate-downloader-resolver.onrender.com",
+    // Platforms answered with "الخدمة سوف تكون متاحة قريبًا". Remove an id from this list to enable it again.
+    "COMING_SOON_PLATFORMS": "x,youtube"
   },
 
   "queues": {

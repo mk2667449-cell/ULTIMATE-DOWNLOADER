@@ -41,14 +41,26 @@ export function isSettingKey(key: string): key is SettingKey {
 export const platformKey = (id: PlatformId): string => `platform.${id}.enabled`;
 export const errorKey = (code: ErrorCode): string => `err.${code}`;
 
+/** Parses a comma-separated list of platform ids (e.g. the COMING_SOON_PLATFORMS variable). */
+export function parsePlatformList(raw: string | undefined): ReadonlySet<string> {
+  return new Set(
+    (raw ?? '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length > 0),
+  );
+}
+
 export class SettingsService {
   private readonly repo: SettingsRepo;
   private readonly now: () => number;
+  private readonly comingSoon: ReadonlySet<string>;
   private cache: Map<string, string> | undefined;
 
-  constructor(repo: SettingsRepo, now: () => number) {
+  constructor(repo: SettingsRepo, now: () => number, comingSoon: ReadonlySet<string> = new Set()) {
     this.repo = repo;
     this.now = now;
+    this.comingSoon = comingSoon;
   }
 
   private async load(): Promise<Map<string, string>> {
@@ -112,7 +124,13 @@ export class SettingsService {
     this.cache?.delete(key);
   }
 
+  /** A platform listed in COMING_SOON_PLATFORMS is off regardless of the admin panel (remove it from the variable to enable it). */
+  isComingSoon(id: PlatformId): boolean {
+    return this.comingSoon.has(id);
+  }
+
   async isPlatformEnabled(id: PlatformId): Promise<boolean> {
+    if (this.comingSoon.has(id)) return false;
     return (await this.getRaw(platformKey(id), '1')) !== '0';
   }
 

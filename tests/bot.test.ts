@@ -3,13 +3,15 @@ import { describe, it } from 'node:test';
 import { buttonTexts, callbacksOf, createHarness, ALICE, BOB, OWNER } from './helpers/harness.ts';
 
 describe('registration and /start', () => {
-  it('registers the user and sends the branded Arabic welcome with the 5 required buttons', async () => {
+  it('registers the user and sends the short branded welcome with developer name, disclaimer and the 5 required buttons', async () => {
     const h = await createHarness();
     await h.say(ALICE, '/start');
     const text = h.tg.lastText(ALICE);
-    assert.ok(text.includes('أهلًا بك في ULTIMATE DOWNLOADER'));
-    assert.ok(text.includes('منصتك الذكية لتنزيل الوسائط من منصات التواصل الاجتماعي'));
+    assert.ok(text.includes('ULTIMATE DOWNLOADER'));
     assert.ok(text.includes('المطور: SALEH AL-KHULAIFI — صالح الخليفي'));
+    assert.ok(text.includes('غير مسؤول'));
+    assert.ok(text.includes('خادش للحياء'));
+    assert.ok(text.length < 400, 'welcome must stay short');
     const texts = buttonTexts(h.tg.lastKeyboard(ALICE));
     for (const t of ['📥 تحميل محتوى', '🌐 المنصات المدعومة', '📊 إحصائياتي', 'ℹ️ حول البوت', '💬 الدعم الفني']) assert.ok(texts.includes(t), `missing button ${t}`);
     assert.ok(!texts.some((t) => t.includes('لوحة الإدارة')), 'regular users must not see the admin button');
@@ -131,7 +133,7 @@ describe('ban and maintenance', () => {
     await h.app().users.setBanned(u.id, false);
     h.tg.clear();
     await h.say(ALICE, '/start');
-    assert.ok(h.tg.lastText(ALICE).includes('أهلًا بك'));
+    assert.ok(h.tg.lastText(ALICE).includes('ULTIMATE DOWNLOADER'));
   });
 
   it('maintenance mode blocks regular users (messages and buttons) but not the owner', async () => {
@@ -143,7 +145,7 @@ describe('ban and maintenance', () => {
     assert.equal(h.lastAnswer()?.alert, true);
     h.tg.clear();
     await h.say(OWNER, '/start');
-    assert.ok(h.tg.lastText(OWNER).includes('أهلًا بك'));
+    assert.ok(h.tg.lastText(OWNER).includes('ULTIMATE DOWNLOADER'));
   });
 
   it('users from different chats are independent', async () => {

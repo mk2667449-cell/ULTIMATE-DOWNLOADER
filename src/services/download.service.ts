@@ -8,13 +8,15 @@ import { ar, cardText, infoText, signature } from '../i18n/ar.ts';
 import { downloadCard } from '../keyboards/user.keyboard.ts';
 import { kb, urlButton } from '../keyboards/common.ts';
 import { TelegramApiError } from '../telegram/api.ts';
-import type { MediaInput } from '../telegram/types.ts';
+import type { MediaInput, TgMessage } from '../telegram/types.ts';
 import type { MediaFormat, MediaInfo, Selection } from '../types/index.ts';
 import { sha256Hex } from '../utils/crypto.ts';
 import { AppError, toAppError } from '../utils/errors.ts';
 import type { UserRow } from '../database/repositories/users.repo.ts';
 
 const MAX_ATTEMPTS = 3;
+/** Telegram file_ids of already-sent media are reused for a week: re-sending is instant and costs no download. */
+const FILE_ID_TTL_SEC = 7 * 24 * 3600;
 /** Error codes that are the user's/the content's "fault" and therefore not logged as system errors. */
 const EXPECTED_ERRORS = new Set([
   'INVALID_URL', 'NO_URL', 'UNSAFE_URL', 'UNSUPPORTED_PLATFORM', 'UNSUPPORTED_CONTENT', 'PLATFORM_DISABLED',
@@ -305,8 +307,9 @@ export class DownloadService {
   }
 
   /**
-   * Sends a video/audio file. Telegram fetches URLs itself up to 20 MB; if that fails or the file is
-   * bigger, the Worker downloads it (bounded by max_file_mb) and uploads it.
+   * Sends a video/audio file. A Telegram file_id from an earlier successful send of the same media is
+   * tried first (instant, no download). Otherwise Telegram fetches URLs itself up to 20 MB; if that
+   * fails or the file is bigger, the Worker downloads it (bounded by max_file_mb) and uploads it.
    */
   private async sendOne(chatId: number, kind: 'video' | 'audio', fmt: MediaFormat, info: MediaInfo, caption: string, jobId?: number): Promise<number | undefined> {
     const max = (await this.app.settings.getInt('max_file_mb')) * MB;
@@ -318,8 +321,30 @@ export class DownloadService {
       ...(info.durationSec !== undefined ? { duration: Math.round(info.durationSec) } : {}),
       ...(kind === 'audio' && info.title ? { title: info.title.slice(0, 60) } : {}),
     };
-    const send = (media: MediaInput): Promise<unknown> =>
+    const send = (media: MediaInput): Promise<TgMessage> =>
       kind === 'video' ? this.app.tg.sendVideo(chatId, media, opts) : this.app.tg.sendAudio(chatId, media, opts);
+
+    // file_id cache: best-effort in both directions, never allowed to break a delivery.
+    const cacheKey = `fid:${await sha256Hex(`${info.canonicalUrl}|${kind}|${fmt.id}`)}`;
+    const remember = async (msg: TgMessage): Promise<void> => {
+      const fileId = kind === 'video' ? msg.video?.file_id : msg.audio?.file_id;
+      if (!fileId) return;
+      try {
+        await this.app.cache.put(cacheKey, fileId, this.app.now() + FILE_ID_TTL_SEC);
+      } catch {
+        // cache write is optional
+      }
+    };
+    const cachedId = await this.app.cache.get(cacheKey, this.app.now()).catch(() => null);
+    if (cachedId) {
+      try {
+        await send(cachedId);
+        return size;
+      } catch (e) {
+        if (e instanceof TelegramApiError && e.isUserUnreachable) throw new AppError('SEND_FAILED', e.message, { cause: e });
+        // stale or rejected file_id: fall through to the normal path
+      }
+    }
 
     // X media URLs can expose transport playlists/fragment streams that Telegram may accept
     // as a file but cannot play. Always fetch X video through yt-dlp before uploading it.
@@ -328,7 +353,7 @@ export class DownloadService {
     const mustProxyX = kind === 'video' && info.platform === 'x' && Boolean(this.app.resolver.downloadMedia);
     if (!mustProxyX && (size === undefined || size <= TELEGRAM_URL_SEND_LIMIT)) {
       try {
-        await send(fmt.url);
+        await remember(await send(fmt.url));
         return size;
       } catch (e) {
         if (e instanceof TelegramApiError && e.isUserUnreachable) throw new AppError('SEND_FAILED', e.message, { cause: e });
@@ -350,7 +375,7 @@ export class DownloadService {
     const uploadStarted = Date.now();
     await stageLog('download.x.telegram_upload_started', { bytes: blob.size });
     try {
-      await send({ data: blob, filename: safeFileName(info, uploadFormat) });
+      await remember(await send({ data: blob, filename: safeFileName(info, uploadFormat) }));
       await stageLog('download.x.telegram_upload_completed', { durationMs: Date.now() - uploadStarted });
     } catch (e) {
       await stageLog('download.x.telegram_upload_failed', { durationMs: Date.now() - uploadStarted, error: e instanceof Error ? e.name : 'unknown' });
@@ -432,4 +457,3 @@ export class DownloadService {
     return this.app.downloads.expireOld(this.app.now());
   }
 }
-

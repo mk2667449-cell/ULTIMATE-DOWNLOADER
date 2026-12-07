@@ -15,4 +15,6 @@ export interface Env {
   /** Resolver-side key name; preferred when both aliases are present. */
   RESOLVER_API_KEY?: string;
   APP_VERSION?: string;
+  /** Comma-separated platform ids that are switched off with a "coming soon" reply (e.g. "x,youtube"). */
+  COMING_SOON_PLATFORMS?: string;
 }

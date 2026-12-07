@@ -3,15 +3,11 @@ import type { ErrorCode } from '../utils/errors.ts';
 import { escapeHtml, formatBytes, formatDuration, truncate } from '../utils/html.ts';
 import type { ContentType, MediaFormat, MediaInfo } from '../types/index.ts';
 
-export const DEFAULT_WELCOME = `أهلًا بك في ${APP_NAME}
+export const DEFAULT_WELCOME = `🚀 ${APP_NAME}
+أرسل رابط الفيديو أو المنشور وسأعرض لك خيارات التنزيل ⚡
 
-منصتك الذكية لتنزيل الوسائط من منصات التواصل الاجتماعي.
-
-أرسل رابط المحتوى الذي تريد تنزيله، وسنتولى تحليل الرابط وعرض خيارات التنزيل المتاحة لك.
-
-سريع، بسيط، وسهل الاستخدام.
-
-المطور: {developer}`;
+👨‍💻 المطور: {developer}
+⚠️ المطوّر غير مسؤول عن أي سوء استخدام، أو تنزيل محتوى مخلّ بالآداب أو خادش للحياء. المسؤولية على المستخدم وحده.`;
 
 export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVALID_URL: '❌ الرابط غير صالح. تأكد من نسخه كاملًا ثم أرسله مرة أخرى.',

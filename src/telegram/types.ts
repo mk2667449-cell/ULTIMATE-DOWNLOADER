@@ -25,6 +25,7 @@ export interface TgMessage {
   caption?: string;
   photo?: { file_id: string }[];
   video?: { file_id: string };
+  audio?: { file_id: string };
   animation?: { file_id: string };
   document?: { file_id: string };
 }

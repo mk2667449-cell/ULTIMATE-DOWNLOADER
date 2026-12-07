@@ -1,4 +1,4 @@
-import { SettingsService } from './config/settings.ts';
+import { SettingsService, parsePlatformList } from './config/settings.ts';
 import { Db } from './database/client.ts';
 import { AdminStateRepo } from './database/repositories/admin-state.repo.ts';
 import { AdminsRepo } from './database/repositories/admins.repo.ts';
@@ -105,7 +105,7 @@ export class App {
     this.logs = new LogsRepo(this.db);
 
     this.logger = new Logger((level, event, details) => this.logs.insert(level, event, details, this.now()), overrides.quietLogs ?? false);
-    this.settings = new SettingsService(new SettingsRepo(this.db), this.now);
+    this.settings = new SettingsService(new SettingsRepo(this.db), this.now, parsePlatformList(env.COMING_SOON_PLATFORMS));
     this.tg = overrides.tg ?? new TelegramClient(env.TELEGRAM_BOT_TOKEN, this.fetchImpl);
 
     this.resolver = overrides.resolver ?? new HttpResolver({ baseUrl: env.PROVIDER_API_URL, apiKey: env.PROVIDER_API_KEY, fetchImpl: this.fetchImpl });
