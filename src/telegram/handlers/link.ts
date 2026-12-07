@@ -2,13 +2,14 @@ import type { App } from '../../app.ts';
 import type { UserRow } from '../../database/repositories/users.repo.ts';
 import { parseUserUrl, sanitizeUrl } from '../../downloader/validator.ts';
 import { ar } from '../../i18n/ar.ts';
+import { COMING_SOON_TEXT } from '../../i18n/notices.ts';
 import { subscriptionKeyboard } from '../../keyboards/user.keyboard.ts';
 import type { CallbackCtx } from './context.ts';
 
 const PENDING_TTL_SEC = 3600;
 
 /**
- * Entry point for a link sent by a user: validate -> forced-subscription check -> create job.
+ * Entry point for a link sent by a user: validate -> coming-soon check -> forced-subscription check -> create job.
  * If the user is not subscribed the (sanitized) link is stored and resumed automatically after verification.
  */
 export async function processLink(
@@ -21,6 +22,19 @@ export async function processLink(
   try {
     const url = parseUserUrl(rawUrl); // invalid/unsafe links are rejected before asking for subscriptions
     const sanitized = sanitizeUrl(url);
+
+    // Platforms that are switched off for now answer instantly: no subscription prompt, no job, no rate-limit hit.
+    let comingSoon = false;
+    try {
+      comingSoon = app.settings.isComingSoon(app.engine.detect(sanitized).provider.id);
+    } catch {
+      // unsupported/invalid links are reported by the normal flow below
+    }
+    if (comingSoon) {
+      await app.tg.sendMessage(chatId, COMING_SOON_TEXT, { parseMode: 'HTML' });
+      return;
+    }
+
     if (!opts.skipSubscription) {
       const sub = await app.subscription.check(user.telegram_id);
       if (!sub.ok) {
