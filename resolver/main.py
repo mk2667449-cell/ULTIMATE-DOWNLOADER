@@ -9,6 +9,10 @@ import os
 import socket
 import subprocess
 import tempfile
+import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import Future
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -19,7 +23,45 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Ultimate Downloader Resolver", version="1.0.3")
+# --- Performance / stability tunables (all optional environment variables) -----------------
+EXTRACT_SLOTS = int(os.getenv("EXTRACT_SLOTS", "2"))  # concurrent yt-dlp extractions (small instance: keep low)
+EXTRACT_QUEUE_WAIT = float(os.getenv("EXTRACT_QUEUE_WAIT", "6"))  # seconds to wait for a free slot before 429
+DOWNLOAD_SLOTS = int(os.getenv("DOWNLOAD_SLOTS", "2"))  # concurrent media downloads (bytes are held in memory)
+DOWNLOAD_QUEUE_WAIT = float(os.getenv("DOWNLOAD_QUEUE_WAIT", "25"))
+RESULT_TTL = float(os.getenv("RESULT_TTL", "600"))  # successful /resolve results
+NEGATIVE_TTL = float(os.getenv("NEGATIVE_TTL", "90"))  # stable failures (deleted/private/no media)
+RESULT_CACHE_MAX = int(os.getenv("RESULT_CACHE_MAX", "256"))
+DNS_TTL = float(os.getenv("DNS_TTL", "300"))
+FOLLOWER_WAIT = float(os.getenv("FOLLOWER_WAIT", "45"))  # max wait for an identical in-flight request
+STABLE_ERRORS = {"unavailable", "login_required", "no_media", "drm"}  # never cache resolver_error
+
+_extract_sem = threading.BoundedSemaphore(EXTRACT_SLOTS)
+_download_sem = threading.BoundedSemaphore(DOWNLOAD_SLOTS)
+_cache_lock = threading.Lock()
+_result_cache: "OrderedDict[str, tuple[float, dict[str, Any]]]" = OrderedDict()
+_inflight_lock = threading.Lock()
+_inflight: "dict[str, Future[dict[str, Any]]]" = {}
+_dns_lock = threading.Lock()
+_dns_ok: dict[str, float] = {}
+
+
+def _warm() -> None:
+    """Pre-import the heavy extractors in the background so the first real request is faster."""
+    try:
+        with yt_dlp.YoutubeDL({"quiet": True, "cachedir": False}) as ydl:
+            for name in ("TikTok", "Instagram", "Facebook"):
+                ydl.get_info_extractor(name)
+    except Exception:
+        pass
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    threading.Thread(target=_warm, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Ultimate Downloader Resolver", version="1.1.0", lifespan=_lifespan)
 API_KEY = os.getenv("RESOLVER_API_KEY", "").strip()
 MAX_FORMATS = 40
 PLATFORM_HOSTS = {
@@ -54,6 +96,11 @@ def require_api_key(authorization: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="unauthorized")
 
 def require_public_dns(host: str) -> None:
+    now = time.monotonic()
+    with _dns_lock:
+        verified_until = _dns_ok.get(host)
+    if verified_until is not None and verified_until > now:
+        return  # this host was verified as public moments ago (CDN hosts repeat across formats)
     try:
         addresses = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except OSError as exc:
@@ -64,6 +111,10 @@ def require_public_dns(host: str) -> None:
         address = ipaddress.ip_address(entry[4][0])
         if not address.is_global:
             raise ValueError("non_public_host")
+    with _dns_lock:
+        if len(_dns_ok) > 512:
+            _dns_ok.clear()
+        _dns_ok[host] = now + DNS_TTL
 
 def validate_target(raw_url: str, platform: str) -> str:
     try:
@@ -153,10 +204,75 @@ def auth_check(_: None = Depends(require_api_key)) -> dict[str, bool | str]:
     return {"status": "ok", "authenticated": True}
 
 
+def _cache_get(key: str) -> dict[str, Any] | None:
+    with _cache_lock:
+        item = _result_cache.get(key)
+        if item is None:
+            return None
+        expires, value = item
+        if expires < time.monotonic():
+            _result_cache.pop(key, None)
+            return None
+        _result_cache.move_to_end(key)
+        return value
+
+
+def _cache_put(key: str, result: dict[str, Any]) -> None:
+    if result.get("ok"):
+        ttl = RESULT_TTL
+    elif result.get("error") in STABLE_ERRORS:
+        ttl = NEGATIVE_TTL
+    else:
+        return  # resolver_error and unknown outcomes are transient: never cached
+    with _cache_lock:
+        _result_cache[key] = (time.monotonic() + ttl, result)
+        _result_cache.move_to_end(key)
+        while len(_result_cache) > RESULT_CACHE_MAX:
+            _result_cache.popitem(last=False)
+
+
 @app.post("/resolve")
 def resolve(body: ResolveRequest, _: None = Depends(require_api_key)) -> dict[str, Any]:
     platform = body.platform.strip().lower()
     url = validate_target(body.url.strip(), platform)
+    key = f"{platform}|{url}"
+    cached = _cache_get(key)
+    if cached is not None:
+        return cached
+    with _inflight_lock:
+        pending = _inflight.get(key)
+        leader = pending is None
+        if leader:
+            pending = Future()
+            _inflight[key] = pending
+    assert pending is not None
+    if not leader:
+        # Identical request already running: share its result instead of extracting twice.
+        try:
+            return pending.result(timeout=FOLLOWER_WAIT)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=504, detail="resolver timeout") from None
+    try:
+        if not _extract_sem.acquire(timeout=EXTRACT_QUEUE_WAIT):
+            raise HTTPException(status_code=429, detail="resolver busy")
+        try:
+            result = _resolve_uncached(platform, url)
+        finally:
+            _extract_sem.release()
+        _cache_put(key, result)
+        pending.set_result(result)
+        return result
+    except BaseException as exc:
+        pending.set_exception(exc)
+        raise
+    finally:
+        with _inflight_lock:
+            _inflight.pop(key, None)
+
+
+def _resolve_uncached(platform: str, url: str) -> dict[str, Any]:
     options = {
         "quiet": True,
         "no_warnings": True,
@@ -340,6 +456,16 @@ def _download_media_with_ytdlp(source_url: str, platform: str, format_id: str, m
             reason = type(exc).__name__
             raise HTTPException(status_code=502, detail=f"yt-dlp media download failed ({reason})") from None
 
+def _download_limited(source_url: str, platform: str, format_id: str, max_bytes: int) -> tuple[bytes, str]:
+    if not _download_sem.acquire(timeout=DOWNLOAD_QUEUE_WAIT):
+        # 503 (not 429): the Worker treats 5xx media-proxy failures as retryable and tries again.
+        raise HTTPException(status_code=503, detail="resolver busy")
+    try:
+        return _download_media_with_ytdlp(source_url, platform, format_id, max_bytes)
+    finally:
+        _download_sem.release()
+
+
 @app.post("/download")
 async def download_media(body: DownloadRequest, _: None = Depends(require_api_key)) -> Response:
     """Download a TikTok/X video with yt-dlp, normalize its container to MP4, and return bounded bytes."""
@@ -351,7 +477,7 @@ async def download_media(body: DownloadRequest, _: None = Depends(require_api_ke
     if not body.format_id or not all(ch.isalnum() or ch in "_.-" for ch in body.format_id) or len(body.format_id) > 64:
         raise HTTPException(status_code=400, detail="invalid format id")
     payload, content_type = await run_in_threadpool(
-        _download_media_with_ytdlp, source_url, platform, body.format_id, body.max_bytes
+        _download_limited, source_url, platform, body.format_id, body.max_bytes
     )
     return Response(
         content=payload,
